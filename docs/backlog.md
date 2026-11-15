@@ -142,9 +142,7 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 
 ### Members and invitations
 
-- **No "leave this tree"** for a member: Leave Epoch (ADR-072) leaves every tree at once. It
-  belongs in Account › My trees (ADR-075). No transfer wizard either (an owner makes another owner,
-  then steps down). (ADR-016)
+- **No ownership transfer wizard.** An owner makes another owner, then steps down. (ADR-016)
 - **Cloudflare Access is configured separately.** An invited address must also be allowed by the
   Access policy; the app cannot edit it. `npm run setup -- allow <email>` covers a policy the setup
   tool created.
