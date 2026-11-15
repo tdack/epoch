@@ -50,6 +50,10 @@ export async function changeMemberRoleApi(
 	);
 }
 
+export async function leaveTreeApi(treeId: string): Promise<void> {
+	await call(path`/api/trees/${treeId}/leave`, { method: 'POST' }, 'Failed to leave the tree');
+}
+
 export async function removeMemberApi(
 	treeId: string,
 	userId: string,

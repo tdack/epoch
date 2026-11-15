@@ -1,6 +1,6 @@
 /**
  * Who is in a tree and what they may do there (ADR-016): inviting an email address, changing a
- * role, removing a member. Every method needs `tree:manage_members`, and the role rules of
+ * role, removing a member. Every method but `leave` needs `tree:manage_members`, and the role rules of
  * `shared/membership-policy.ts` on top, so a manager can never make a peer or reach an owner.
  * A viewer or contributor cannot list members at all: an address is personal data.
  */
@@ -397,6 +397,24 @@ export class MemberService {
 			logEntry(treeId, context, 'remove_member', `Removed ${memberLabel(target)} from the tree`)
 		);
 		if (!didRemove) await this.explainRefusal(treeId, userId, version, target.role);
+	}
+
+	/** Any member, whatever their role, may leave: it is their own row, so no `tree:manage_members`. */
+	async leave(treeId: string, context: AuthenticatedContext): Promise<void> {
+		requireRealUser(context);
+		const member = await this.members.getMember(treeId, context.user.id);
+		if (!member) throw new NotFoundError('Member', context.user.id);
+		const didLeave = await this.members.leave(
+			treeId,
+			context.user.id,
+			logEntry(treeId, context, 'leave_tree', `${memberLabel(member)} left the tree`)
+		);
+		if (didLeave) return;
+		if (!(await this.members.getMember(treeId, context.user.id)))
+			throw new NotFoundError('Member', context.user.id);
+		throw new ValidationError(
+			'You are the only owner of this tree. Make someone else an owner before you leave.'
+		);
 	}
 
 	private async requireTarget(treeId: string, userId: string, actor: TreeRole) {

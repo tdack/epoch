@@ -2,6 +2,7 @@ import { and, eq, getTableColumns, gt, lt, sql } from 'drizzle-orm';
 import type { DbClient } from '../db';
 import {
 	changeLog,
+	personMarks,
 	researchTasks,
 	treeInvitations,
 	treeMemberships,
@@ -54,7 +55,8 @@ export interface MembershipLogEntry {
 		| 'set_member_person'
 		| 'set_member_private_access'
 		| 'join_tree'
-		| 'leave_epoch';
+		| 'leave_epoch'
+		| 'leave_tree';
 	summary: string;
 	correlationId?: string | null;
 }
@@ -193,18 +195,54 @@ export class MemberRepository {
 				)
 				.returning({ id: treeMemberships.id }),
 			this.logIfChanged(log),
+			this.unassignTasksOfFormerMember(treeId, userId)
+		]);
+		return removed.length > 0;
+	}
+
+	/**
+	 * A member leaves one tree on their own say-so, so there is no `expectedVersion`. The last-owner
+	 * guard stays inside the delete for the same reason as in `remove`. Their tasks are unassigned and
+	 * their favourites and recents for this tree dropped, only if the membership really went.
+	 */
+	async leave(treeId: string, userId: string, log: MembershipLogEntry): Promise<boolean> {
+		const [removed] = await this.db.batch([
 			this.db
-				.update(researchTasks)
-				.set({ assigneeId: null })
+				.delete(treeMemberships)
 				.where(
 					and(
-						eq(researchTasks.treeId, treeId),
-						eq(researchTasks.assigneeId, userId),
+						eq(treeMemberships.treeId, treeId),
+						eq(treeMemberships.userId, userId),
+						sql`(${treeMemberships.role} <> 'owner' or ${keepsAnOwner(treeId)})`
+					)
+				)
+				.returning({ id: treeMemberships.id }),
+			this.logIfChanged(log),
+			this.unassignTasksOfFormerMember(treeId, userId),
+			this.db
+				.delete(personMarks)
+				.where(
+					and(
+						eq(personMarks.treeId, treeId),
+						eq(personMarks.userId, userId),
 						sql`not exists (select 1 from tree_memberships m where m.tree_id = ${treeId} and m.user_id = ${userId})`
 					)
 				)
 		]);
 		return removed.length > 0;
+	}
+
+	private unassignTasksOfFormerMember(treeId: string, userId: string) {
+		return this.db
+			.update(researchTasks)
+			.set({ assigneeId: null })
+			.where(
+				and(
+					eq(researchTasks.treeId, treeId),
+					eq(researchTasks.assigneeId, userId),
+					sql`not exists (select 1 from tree_memberships m where m.tree_id = ${treeId} and m.user_id = ${userId})`
+				)
+			);
 	}
 
 	async getTreeName(treeId: string): Promise<string | null> {

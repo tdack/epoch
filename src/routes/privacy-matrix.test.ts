@@ -166,6 +166,10 @@ const ENTRIES: Record<string, Entry> = {
 		kind: 'guarded-write',
 		covers: 'services/tree-self-person.test.ts'
 	},
+	[`${API}/trees/[id]/leave/+server.ts`]: {
+		kind: 'guarded-write',
+		covers: 'services/member-leave.test.ts'
+	},
 	[`${API}/trees/[id]/marks/favorites/[personId]/+server.ts`]: { kind: 'own-data', covers: READS },
 	[`${API}/trees/[id]/marks/recents/+server.ts`]: { kind: 'own-data', covers: READS },
 	[`${API}/trees/[id]/lists/notes/+server.ts`]: { kind: 'paged-sql', covers: NOTES },
