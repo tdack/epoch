@@ -68,7 +68,10 @@ export default ts.config(
 			// Map or Set inside a function, where a reactive copy would add cost and no behaviour.
 			'svelte/prefer-svelte-reactivity': 'off',
 			// prettier-plugin-svelte writes `{' '}` itself to keep a space it would otherwise collapse.
-			'svelte/no-useless-mustaches': 'off'
+			'svelte/no-useless-mustaches': 'off',
+			// Epoch is served at the root with no `paths.base`, so `resolve()` would change no link.
+			// eslint-plugin-svelte 3.24 began flagging every built href (171 of them).
+			'svelte/no-navigation-without-resolve': 'off'
 		}
 	},
 	{
