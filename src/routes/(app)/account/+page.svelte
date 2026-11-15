@@ -4,10 +4,12 @@
 	import PageTabs from '#lib/components/layout/PageTabs.svelte';
 	import { hashTab } from '#lib/components/layout/hash-tab.js';
 	import Avatar from '#lib/components/profile/Avatar.svelte';
+	import BaseModal from '#lib/components/modals/BaseModal.svelte';
 	import LeaveEpochDialog from '#lib/components/modals/LeaveEpochDialog.svelte';
 	import PersonPicker from '#lib/components/PersonPicker.svelte';
 	import PaletteEditor from '#lib/components/settings/PaletteEditor.svelte';
 	import { messageOf } from '#lib/components/feedback/error-message.js';
+	import { leaveTreeApi } from '#lib/api/members.js';
 	import {
 		leaveEpoch,
 		removeMyAvatar,
@@ -140,6 +142,15 @@
 			() => saveViewMode(id, parseLayoutMode(value)),
 			`Saved: ${treeName} opens in ${value ? MODE_LABELS[parseLayoutMode(value)!] : 'Flat'}.`
 		);
+
+	// Leaving is confirmed in a dialog first; the request runs from the dialog's button only.
+	let leavingTree = $state<{ id: string; name: string } | null>(null);
+	const soleOwnerIds = $derived(new Set(data.leave.soleOwnerTrees.map((t) => t.id)));
+	const confirmLeave = () => {
+		const tree = leavingTree;
+		leavingTree = null;
+		if (tree) void saveTree(() => leaveTreeApi(tree.id), `Left ${tree.name}.`);
+	};
 
 	const homeName = (id: string) => data.homePersonNames[id] ?? null;
 	const setHomePerson = (
@@ -414,6 +425,24 @@
 										</div>
 									</div>
 								</div>
+								<div class="mt-3 flex flex-wrap items-center justify-end gap-3">
+									{#if soleOwnerIds.has(tree.id)}
+										<p id="leave-note-{tree.id}" class="mr-auto text-xs text-stone-600">
+											You are the only owner. Make someone else an owner before you leave.
+										</p>
+									{/if}
+									<button
+										type="button"
+										class="{quietButton} coarse:min-h-11"
+										disabled={isSavingTree || soleOwnerIds.has(tree.id)}
+										aria-describedby={soleOwnerIds.has(tree.id)
+											? `leave-note-${tree.id}`
+											: undefined}
+										onclick={() => (leavingTree = { id: tree.id, name: tree.name })}
+									>
+										Leave <span class="sr-only">{tree.name}</span>
+									</button>
+								</div>
 							</li>
 						{/each}
 					</ul>
@@ -529,6 +558,27 @@
 		{/if}
 	</div>
 </div>
+
+<BaseModal
+	isOpen={leavingTree !== null}
+	title={`Leave ${leavingTree?.name ?? 'this tree'}?`}
+	onclose={() => (leavingTree = null)}
+>
+	<div class="space-y-4 text-sm text-stone-700">
+		<p>
+			You will lose access to this tree. Your favourites and recent people in it are removed, and
+			tasks assigned to you there become unassigned. An owner or manager can invite you back.
+		</p>
+		<div class="flex justify-end gap-2 border-t border-stone-200 pt-3">
+			<button type="button" class={quietButton} onclick={() => (leavingTree = null)}>Cancel</button>
+			<button
+				type="button"
+				class="inline-flex min-h-9 cursor-pointer items-center justify-center rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-red-600 coarse:min-h-11"
+				onclick={confirmLeave}>Leave tree</button
+			>
+		</div>
+	</div>
+</BaseModal>
 
 <LeaveEpochDialog
 	isOpen={isLeaveOpen}

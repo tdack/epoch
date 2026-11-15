@@ -1,5 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+
+beforeAll(() => {
+	// jsdom has no modal dialog support; the Leave confirmation only needs it opened.
+	HTMLDialogElement.prototype.showModal = function () {
+		this.setAttribute('open', '');
+	};
+	HTMLDialogElement.prototype.close = function () {
+		this.removeAttribute('open');
+	};
+});
 
 vi.mock('$app/navigation', () => ({
 	invalidate: vi.fn().mockResolvedValue(undefined),
@@ -15,10 +25,14 @@ vi.mock('#lib/api/settings.js', () => ({
 	saveHomePerson: vi.fn().mockResolvedValue(undefined),
 	saveSelfPerson: vi.fn().mockResolvedValue(undefined)
 }));
+vi.mock('#lib/api/members.js', () => ({
+	leaveTreeApi: vi.fn().mockResolvedValue(undefined)
+}));
 vi.mock('#lib/api/lists.js', () => ({
 	searchPeopleApi: vi.fn().mockResolvedValue([{ id: 'p9', givenName: 'Ada', surname: 'Lovelace' }])
 }));
 
+import { leaveTreeApi } from '#lib/api/members.js';
 import { saveHomePerson, saveSelfPerson, saveViewMode } from '#lib/api/settings.js';
 import Page from './+page.svelte';
 
@@ -165,5 +179,19 @@ describe('account page', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it('asks before leaving a tree, then reports it in the trees status line', async () => {
+		render([tree('a', 'Smiths', 'viewer')]);
+		const buttonNamed = (name: string) =>
+			[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
+		buttonNamed('Leave Smiths').click();
+		flushSync();
+		expect(leaveTreeApi).not.toHaveBeenCalled();
+		buttonNamed('Leave tree').click();
+		await vi.waitFor(() =>
+			expect(document.querySelector('[role="status"]')!.textContent).toBe('Left Smiths.')
+		);
+		expect(leaveTreeApi).toHaveBeenCalledWith('a');
 	});
 });
