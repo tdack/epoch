@@ -583,3 +583,13 @@ for about every thirty of them (five uses each) and a task for about every twelf
 - **Mutations** load the notes, attachments and tasks tables with the rest of the tree
   (`ChangeStore.loadRows`, two more indexed reads by `tree_id`); a fact's note and a task are each
   one row, so the planning work is unchanged. The 300-record limit applies to note changes.
+
+## Request round trips (2026-11-20 baseline)
+
+| Case | Statements | Round trips |
+|---|---|---|
+| Sign-in check, existing member of one tree (`admission-member`) | 4 | 4 |
+| Tree scope, viewer (`tree-scope-viewer`) | 3 | 3 |
+| Tree scope, three checks after one resolve (`tree-scope-x3`) | 7 | 7 |
+
+These come from `src/lib/server/testing/query-budget.test.ts` on a local D1, counted by `src/lib/server/db/counting-d1.ts`.
