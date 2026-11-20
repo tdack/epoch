@@ -38,10 +38,14 @@ export default {
 	 */
 	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
 		const db = getDb(env.DB);
-		const result = await new UploadService(db, env.MEDIA_BUCKET).sweepExpired();
-		if (result.closed > 0) console.log(`Swept ${result.closed} expired upload sessions`);
-		if (result.abortFailed > 0)
-			console.error(`${result.abortFailed} expired upload sessions could not be aborted in R2`);
+		try {
+			const result = await new UploadService(db, env.MEDIA_BUCKET).sweepExpired();
+			if (result.closed > 0) console.log(`Swept ${result.closed} expired upload sessions`);
+			if (result.abortFailed > 0)
+				console.error(`${result.abortFailed} expired upload sessions could not be aborted in R2`);
+		} catch (err) {
+			console.error('Upload session sweep failed:', err);
+		}
 		// After the sweep and isolated from it: a failing checksum pass must not hide the sweep's result.
 		try {
 			const sums = await fillMissingChecksums(db, env.MEDIA_BUCKET, {
