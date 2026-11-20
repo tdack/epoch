@@ -42,7 +42,7 @@ function openScope(event: ServerLoadEvent, options: PageLoadOptions): PageScope 
 	assertCaller(user, options.allowPublicVisitor);
 	const d1 = event.platform?.env?.DB;
 	if (!d1) throw new BindingUnavailableError('DB');
-	return { db: getDb(d1), ctx: { user, correlationId } };
+	return { db: getDb(d1), ctx: { user, correlationId, reads: event.locals.reads } };
 }
 
 /**

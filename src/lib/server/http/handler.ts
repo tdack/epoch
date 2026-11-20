@@ -127,7 +127,9 @@ export async function resolveTreeScope(
 	segment: string
 ): Promise<{ treeId: string; subtree: SubtreeSummaryDto | null }> {
 	const { tree: treeSegment, subtree: subtreeSegment } = splitTreeSegment(segment);
-	const treeId = await new TreeService(db).resolveSegment(treeSegment);
+	// Layout and page loads each resolve the same segment; one request answers it once.
+	const resolve = () => new TreeService(db).resolveSegment(treeSegment);
+	const treeId = await (ctx.reads ? ctx.reads.segment(treeSegment, resolve) : resolve());
 	// Only the public tree is open to the visitor, by the id the segment resolved to, so a
 	// slug and an id cannot disagree about which tree this is.
 	if (ctx.user.isPublicVisitor) {
@@ -187,7 +189,7 @@ async function handle<B extends Schema, Q extends Schema>(
 		) as Parsed<Q>;
 		const result = await run({
 			db: getDb(platform.env.DB),
-			ctx: { user: locals.user!, correlationId: locals.correlationId },
+			ctx: { user: locals.user!, correlationId: locals.correlationId, reads: locals.reads },
 			event,
 			params,
 			url: event.url,

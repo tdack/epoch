@@ -4,6 +4,7 @@ import { NotFoundError, UnauthorizedError } from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
 import type { TreeRole } from '../../shared/roles';
 import { EVERYONE_SHOWN_CUTOFF, livingCutoff } from '../domain/living-state';
+import type { RequestReads } from '../domain/request-reads';
 import type { TreeRepository } from '../repositories/tree-repository';
 import type { UserRepository } from '../repositories/user-repository';
 
@@ -78,7 +79,9 @@ export async function requireTreeAction(
 	context: AuthenticatedContext,
 	action: TreeAction
 ): Promise<TreeRole> {
-	return requireMemberAction(users, treeId, context.user.id, action);
+	// The only caller with a request context, so the only one that may share reads with the rest of
+	// the request; `requireMemberAction` below stays fresh for jobs.
+	return (await resolveTreeAccess(users, treeId, context.user.id, action, context.reads)).role;
 }
 
 /** The same check for a job that knows the requester's id but holds no request context. */
@@ -103,9 +106,12 @@ async function resolveTreeAccess(
 	users: UserRepository,
 	treeId: string,
 	userId: string,
-	action: TreeAction
+	action: TreeAction,
+	reads?: RequestReads
 ): Promise<TreeAccess> {
-	const membership = await users.getMembership(treeId, userId);
+	const membership = await (reads
+		? reads.membership(treeId, userId, () => users.getMembership(treeId, userId))
+		: users.getMembership(treeId, userId));
 	// The public tree is read by anyone, so a miss is the one case that asks whether it is public;
 	// members never pay for the extra read. It is a viewer's role, never more, whoever is asking.
 	const access: TreeAccess | null = membership
@@ -115,7 +121,9 @@ async function resolveTreeAccess(
 				selfPersonId: membership.selfPersonId,
 				canSeePrivate: membership.canSeePrivate
 			}
-		: (await users.isTreePublic(treeId))
+		: (await (reads
+					? reads.isPublic(treeId, () => users.isTreePublic(treeId))
+					: users.isTreePublic(treeId)))
 			? { role: 'viewer', isOutsider: true, selfPersonId: null, canSeePrivate: false }
 			: null;
 	if (!access || !isActionAllowed(access.role, action)) {
@@ -141,9 +149,12 @@ export async function requireTreeScope(
 		users,
 		treeId,
 		context.user.id,
-		action
+		action,
+		context.reads
 	);
-	const settings = await trees.privacySettings(treeId);
+	const settings = await (context.reads
+		? context.reads.settings(treeId, () => trees.privacySettings(treeId))
+		: trees.privacySettings(treeId));
 	if (!settings) throw new NotFoundError('Tree', treeId);
 	return {
 		role,

@@ -53,7 +53,9 @@ export class PublicTreeService {
 		}
 		if (confirmName !== target.name)
 			throw new ValidationError('Type the tree name exactly as it is to confirm');
+		// Publishing one tree withdraws another, so no single tree's entries can be trusted afterwards.
 		const didChange = await this.trees.setPublic(treeId, confirmName, context.user.id, this.now());
+		context.reads?.forgetAll();
 		// The name changed between the read and the write.
 		if (!didChange) throw new ValidationError('The tree was renamed; check the name and try again');
 		return { publicTree: await this.trees.findPublic() };

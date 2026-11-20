@@ -190,6 +190,8 @@ export class ProfileService {
 		// shortcut: the sole-owner check and the batch are separate statements, so two sole owners
 		// leaving at the same instant could orphan a tree; upgrade if that ever happens.
 		await this.users.leave(user, this.now(), context.correlationId);
+		// Every membership the caller held is gone, in however many trees.
+		context.reads?.forgetAll();
 		try {
 			await bucket.delete(avatarKeyFor(user.id));
 		} catch (error) {

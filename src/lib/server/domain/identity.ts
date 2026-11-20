@@ -1,4 +1,5 @@
 import type { TreeRole } from '../../shared/roles';
+import type { RequestReads } from './request-reads';
 
 export interface UserIdentity {
 	id: string; // Internal User ID (UUID)
@@ -61,4 +62,9 @@ export interface TreeMembership {
 export interface AuthenticatedContext {
 	user: UserIdentity;
 	correlationId: string;
+	/**
+	 * Shared by everything one request does, so a tree's membership and settings are read once.
+	 * Absent for jobs and anything else with no request: every read is then fresh.
+	 */
+	reads?: RequestReads;
 }

@@ -19,6 +19,7 @@ import {
 	ValidationError
 } from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
+import { writingTree } from '../domain/request-reads';
 import type { TreeRole } from '../../shared/roles';
 import { requireRealUser, requireTreeAction, requireTreeScope } from './tree-access';
 import {
@@ -280,21 +281,23 @@ export class MemberService {
 		const target = await this.requireTarget(treeId, userId, actor);
 		if (!grantableRoles(actor).includes(input.role))
 			throw new UnauthorizedError(`Forbidden: you cannot give the role '${input.role}'`);
-		const didChange = await this.members.changeRole(
-			treeId,
-			userId,
-			input.role,
-			input.version,
-			this.now(),
-			// Choosing the role someone already has bumps the version but changes nothing worth logging.
-			input.role === target.role
-				? undefined
-				: logEntry(
-						treeId,
-						context,
-						'change_member_role',
-						`Changed ${memberLabel(target)}'s role from ${target.role} to ${input.role}`
-					)
+		const didChange = await writingTree(context.reads, treeId, () =>
+			this.members.changeRole(
+				treeId,
+				userId,
+				input.role,
+				input.version,
+				this.now(),
+				// Choosing the role someone already has bumps the version but changes nothing worth logging.
+				input.role === target.role
+					? undefined
+					: logEntry(
+							treeId,
+							context,
+							'change_member_role',
+							`Changed ${memberLabel(target)}'s role from ${target.role} to ${input.role}`
+						)
+			)
 		);
 		if (!didChange) await this.explainRefusal(treeId, userId, input.version, target.role);
 		const [changed] = await this.toDtos(
@@ -332,21 +335,23 @@ export class MemberService {
 			!(await new TreeService(this.db).visiblePerson(treeId, personId, context))
 		)
 			throw new ValidationError('That person is not in this tree');
-		await this.members.setPerson(
-			treeId,
-			userId,
-			personId,
-			// Whose person they are, never which person: the audit log reaches editors.
-			personId === target.selfPersonId
-				? undefined
-				: logEntry(
-						treeId,
-						context,
-						'set_member_person',
-						personId === null
-							? `Cleared which person ${memberLabel(target)} is`
-							: `Set which person ${memberLabel(target)} is`
-					)
+		await writingTree(context.reads, treeId, () =>
+			this.members.setPerson(
+				treeId,
+				userId,
+				personId,
+				// Whose person they are, never which person: the audit log reaches editors.
+				personId === target.selfPersonId
+					? undefined
+					: logEntry(
+							treeId,
+							context,
+							'set_member_person',
+							personId === null
+								? `Cleared which person ${memberLabel(target)} is`
+								: `Set which person ${memberLabel(target)} is`
+						)
+			)
 		);
 	}
 
@@ -367,18 +372,20 @@ export class MemberService {
 		if (!target) throw new NotFoundError('Member', userId);
 		if (!canGrantPrivateAccessTo(actor, target.role))
 			throw new UnauthorizedError('Forbidden: you cannot change this member');
-		await this.members.setCanSeePrivate(
-			treeId,
-			userId,
-			canSeePrivate,
-			canSeePrivate === target.canSeePrivate
-				? undefined
-				: logEntry(
-						treeId,
-						context,
-						'set_member_private_access',
-						`${canSeePrivate ? 'Let' : 'Stopped letting'} ${memberLabel(target)} see private people`
-					)
+		await writingTree(context.reads, treeId, () =>
+			this.members.setCanSeePrivate(
+				treeId,
+				userId,
+				canSeePrivate,
+				canSeePrivate === target.canSeePrivate
+					? undefined
+					: logEntry(
+							treeId,
+							context,
+							'set_member_private_access',
+							`${canSeePrivate ? 'Let' : 'Stopped letting'} ${memberLabel(target)} see private people`
+						)
+			)
 		);
 	}
 
@@ -390,11 +397,13 @@ export class MemberService {
 	): Promise<void> {
 		const actor = await this.requireManager(treeId, context);
 		const target = await this.requireTarget(treeId, userId, actor);
-		const didRemove = await this.members.remove(
-			treeId,
-			userId,
-			version,
-			logEntry(treeId, context, 'remove_member', `Removed ${memberLabel(target)} from the tree`)
+		const didRemove = await writingTree(context.reads, treeId, () =>
+			this.members.remove(
+				treeId,
+				userId,
+				version,
+				logEntry(treeId, context, 'remove_member', `Removed ${memberLabel(target)} from the tree`)
+			)
 		);
 		if (!didRemove) await this.explainRefusal(treeId, userId, version, target.role);
 	}
@@ -404,10 +413,12 @@ export class MemberService {
 		requireRealUser(context);
 		const member = await this.members.getMember(treeId, context.user.id);
 		if (!member) throw new NotFoundError('Member', context.user.id);
-		const didLeave = await this.members.leave(
-			treeId,
-			context.user.id,
-			logEntry(treeId, context, 'leave_tree', `${memberLabel(member)} left the tree`)
+		const didLeave = await writingTree(context.reads, treeId, () =>
+			this.members.leave(
+				treeId,
+				context.user.id,
+				logEntry(treeId, context, 'leave_tree', `${memberLabel(member)} left the tree`)
+			)
 		);
 		if (didLeave) return;
 		if (!(await this.members.getMember(treeId, context.user.id)))

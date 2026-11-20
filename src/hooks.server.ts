@@ -39,6 +39,7 @@ import {
 	SCHEMA_NOT_MIGRATED_CODE,
 	SCHEMA_NOT_MIGRATED_MESSAGE
 } from '#lib/server/db/schema-status.js';
+import { RequestReads } from '#lib/server/domain/request-reads.js';
 import { Logger } from '#lib/server/logging/logger.js';
 
 /** Who the dev bypass is without `x-dev-user-*`, and the install owner on a local database with no `install_meta` row. */
@@ -47,6 +48,7 @@ const DEV_BYPASS_EMAIL = 'developer@epoch.local';
 const handleRequest: Handle = async ({ event, resolve }) => {
 	const correlationId = event.request.headers.get('x-correlation-id') || crypto.randomUUID();
 	event.locals.correlationId = correlationId;
+	event.locals.reads = new RequestReads();
 	event.locals.user = null;
 	event.locals.notAdmitted = null;
 	event.locals.hostTree = null;

@@ -7,6 +7,7 @@
 import type { DbClient } from '../db';
 import { ValidationError } from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
+import { writingTree } from '../domain/request-reads';
 import { describeCommand } from '../domain/command-summary';
 import { TreeRepository } from '../repositories/tree-repository';
 import { UserRepository } from '../repositories/user-repository';
@@ -90,7 +91,7 @@ export class PrivacyService {
 				`The recent-death window must be between 0 and ${MAX_RECENT_DEATH_YEARS} years`
 			);
 		}
-		await this.trees.updatePrivacySettings(treeId, patch);
+		await writingTree(context.reads, treeId, () => this.trees.updatePrivacySettings(treeId, patch));
 		return this.getSettings(treeId, context);
 	}
 }

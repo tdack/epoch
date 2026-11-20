@@ -13,6 +13,7 @@ import { SubtreeRepository } from '../repositories/subtree-repository';
 import { visibleAmong } from '../repositories/visibility';
 import { NotAdmittedError, NotFoundError, ValidationError } from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
+import { writingTree } from '../domain/request-reads';
 import { MutationRunner, type MutationClock } from './mutation-runner';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { listAllObjects } from '../media/stored-bytes';
@@ -159,7 +160,10 @@ export class TreeService {
 			if (problem) throw new ValidationError(problem);
 			data = { ...data, submitter };
 		}
-		return this.treeRepo.update(treeId, expectedVersion, data);
+		// Settings carry the date format, and a new slug moves which segment names this tree.
+		return writingTree(context.reads, treeId, () =>
+			this.treeRepo.update(treeId, expectedVersion, data)
+		);
 	}
 
 	/** The submitter a GEDCOM export names, for the settings page; whoever may change it may read it. */
@@ -209,12 +213,17 @@ export class TreeService {
 		requireRealUser(context);
 		if (personId === null) {
 			await requireTreeAction(this.userRepo, treeId, context, 'tree:view');
-			await this.treeRepo.setMemberSelfPerson(context.user.id, treeId, null);
+			await writingTree(context.reads, treeId, () =>
+				this.treeRepo.setMemberSelfPerson(context.user.id, treeId, null)
+			);
 			return { selfPersonId: null, selfPersonName: null };
 		}
 		const name = await this.visibleName(treeId, personId, context);
 		if (name === null) throw new ValidationError('That person is not in this tree');
-		if (!(await this.treeRepo.setMemberSelfPerson(context.user.id, treeId, personId)))
+		const didLink = await writingTree(context.reads, treeId, () =>
+			this.treeRepo.setMemberSelfPerson(context.user.id, treeId, personId)
+		);
+		if (!didLink)
 			throw new ValidationError('Only a tree you are a member of can link you to a person');
 		return { selfPersonId: personId, selfPersonName: name };
 	}
@@ -308,7 +317,7 @@ export class TreeService {
 	 */
 	async deleteTree(treeId: string, context: AuthenticatedContext, bucket: R2Bucket) {
 		await this.requireOwnerOrAction(treeId, context, 'tree:delete');
-		await this.treeRepo.delete(treeId);
+		await writingTree(context.reads, treeId, () => this.treeRepo.delete(treeId));
 		try {
 			const keys = await treeObjectKeys(bucket, treeId);
 			for (let i = 0; i < keys.length; i += R2_MAX_KEYS_PER_DELETE) {

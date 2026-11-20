@@ -7,6 +7,7 @@ import type {
 	Workflow
 } from '@cloudflare/workers-types';
 import type { AccessIdentity, UserIdentity } from '#lib/server/domain/identity.js';
+import type { RequestReads } from '#lib/server/domain/request-reads.js';
 import type { HostTree } from '#lib/shared/tree-host.js';
 import type { ImportQueueMessage } from '#lib/server/services/gedcom-service.js';
 import type { GedcomExportPayload } from '#lib/server/workflows/export-workflow.js';
@@ -23,6 +24,8 @@ declare global {
 			/** Who Access named when Epoch did not admit them; kept only for this request, never stored. */
 			notAdmitted: AccessIdentity | null;
 			correlationId: string;
+			/** Memo of the tree rows this request reads; made per request and never kept (ADR-015). */
+			reads: RequestReads;
 			/** The tree this request's host is pinned to, or null on the app host. */
 			hostTree: HostTree | null;
 		}
