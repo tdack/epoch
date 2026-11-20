@@ -133,6 +133,21 @@ async function resolveTreeAccess(
 }
 
 /**
+ * The tree's privacy settings, through the request's memo when it has one. For a service that needs
+ * a setting `ViewerScope` does not carry as it needs it (the Overview's living cutoff ignores the
+ * public tree's "show everyone" rule), so it shares the read `requireTreeScope` already made.
+ */
+export function treeSettings(
+	trees: TreeRepository,
+	treeId: string,
+	context: AuthenticatedContext
+): ReturnType<TreeRepository['privacySettings']> {
+	return context.reads
+		? context.reads.settings(treeId, () => trees.privacySettings(treeId))
+		: trees.privacySettings(treeId);
+}
+
+/**
  * The action check plus the viewer's scope. One primary-key read of the tree's settings, so even a
  * role that sees everyone is shown the living state the tree's own threshold gives (a manager's
  * "Private" badge must agree with what a viewer is hidden).
@@ -152,9 +167,7 @@ export async function requireTreeScope(
 		action,
 		context.reads
 	);
-	const settings = await (context.reads
-		? context.reads.settings(treeId, () => trees.privacySettings(treeId))
-		: trees.privacySettings(treeId));
+	const settings = await treeSettings(trees, treeId, context);
 	if (!settings) throw new NotFoundError('Tree', treeId);
 	return {
 		role,

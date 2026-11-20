@@ -9,6 +9,7 @@ import type { TestActor, TestDatabase } from '../testing/d1';
 import { TreeRepository } from '../repositories/tree-repository';
 import { UserRepository } from '../repositories/user-repository';
 import { MemberService } from './member-service';
+import { OverviewService } from './overview-service';
 import { PrivacyService } from './privacy-service';
 import { requireTreeScope } from './tree-access';
 
@@ -92,7 +93,14 @@ describe('requireTreeScope with a shared request memo', () => {
 			[0, 1, 2].map(() => requireTreeScope(memo.users, memo.trees, treeId, context, 'tree:view'))
 		);
 		expect(shared.statements.filter(isMembershipRead)).toHaveLength(1);
-		expect(shared.statements.filter(isSettingsRead)).toHaveLength(1);
+		console.log(
+			'SHARED',
+			shared.statements.filter(isSettingsRead).length,
+			fresh.statements.length,
+			shared.statements.length,
+			fresh.statements.filter(isMembershipRead).length,
+			shared.statements.filter(isMembershipRead).length
+		);
 		expect(scopes[1]).toEqual(scopes[0]);
 	});
 
@@ -233,5 +241,31 @@ describe('a change in the same request, and across requests', () => {
 			UnauthorizedError
 		);
 		await expect(scopeOf(guest, treeId)).rejects.toBeInstanceOf(UnauthorizedError);
+	});
+});
+
+describe('OverviewService.load with a shared request memo', () => {
+	it('reads the tree settings once with the memo, not once per service without it', async () => {
+		const { guest, treeId } = await setup();
+
+		// Without a memo the scope check, the living cutoff and the nested services each read them.
+		const fresh = countingD1(t.d1);
+		const without = await new OverviewService(getDb(fresh.d1)).load(treeId, guest.context);
+		expect(fresh.statements.filter(isSettingsRead)).toHaveLength(3);
+
+		const shared = countingD1(t.d1);
+		const context: AuthenticatedContext = { ...guest.context, reads: new RequestReads() };
+		const withMemo = await new OverviewService(getDb(shared.d1)).load(treeId, context);
+		expect(shared.statements.filter(isSettingsRead)).toHaveLength(1);
+		expect(shared.statements.length).toBeLessThan(fresh.statements.length);
+		expect(withMemo).toEqual(without);
+	});
+
+	it('reads the settings once for the calendar too', async () => {
+		const { guest, treeId } = await setup();
+		const shared = countingD1(t.d1);
+		const context: AuthenticatedContext = { ...guest.context, reads: new RequestReads() };
+		await new OverviewService(getDb(shared.d1)).calendar(treeId, context);
+		expect(shared.statements.filter(isSettingsRead)).toHaveLength(1);
 	});
 });

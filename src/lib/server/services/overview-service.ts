@@ -20,7 +20,7 @@ import { GraphWindowRepository } from '../repositories/graph-window-repository';
 import type { RecordChange } from '../../shared/impact';
 import { TreeService } from './tree-service';
 import { TaskReadService } from './task-read-service';
-import { requireTreeScope, type ViewerScope } from './tree-access';
+import { requireTreeScope, treeSettings, type ViewerScope } from './tree-access';
 
 /** How many of the viewer's tasks and the tree's changes the page lists; each links to the rest. */
 const WORK_ITEMS = 5;
@@ -72,7 +72,7 @@ export class OverviewService {
 		const visible = await this.visibleRows(treeId, scope);
 		const now = new Date(this.now());
 		const today = now.toISOString().slice(0, 10);
-		const settings = await this.trees.privacySettings(treeId);
+		const settings = await treeSettings(this.trees, treeId, context);
 		return {
 			stats: overviewStats(visible),
 			anniversaries: anniversariesAround(
@@ -194,7 +194,7 @@ export class OverviewService {
 		);
 		const [visible, settings] = await Promise.all([
 			this.visibleRows(treeId, scope),
-			this.trees.privacySettings(treeId)
+			treeSettings(this.trees, treeId, context)
 		]);
 		const prefix = month === null ? null : `${String(month).padStart(2, '0')}-`;
 		return anniversariesOn(
