@@ -1,3 +1,4 @@
+import { forgetAdmission } from '#lib/server/auth/resolve-user.js';
 import { renderFarewellEmail } from '#lib/server/email/farewell-template.js';
 import { BindingUnavailableError } from '#lib/server/domain/errors.js';
 import { apiHandler } from '#lib/server/http/handler.js';
@@ -18,6 +19,8 @@ export const POST = apiHandler(
 			env.MEDIA_BUCKET,
 			ctx
 		);
+		// Without this, this isolate would keep admitting the person it just removed.
+		forgetAdmission(ctx.user.accessSub);
 		if (env.EMAIL && env.EPOCH_EMAIL_SENDER) {
 			const { EMAIL: binding, EPOCH_EMAIL_SENDER: sender } = env;
 			const { subject, html, text } = renderFarewellEmail({ ...farewell, origin: url.origin });

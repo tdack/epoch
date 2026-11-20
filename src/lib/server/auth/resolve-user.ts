@@ -24,6 +24,62 @@ export interface ResolveOptions {
 	/** Runs the notice after the response (`ExecutionContext.waitUntil`); without it the notice is awaited. */
 	runInBackground?: (work: Promise<unknown>) => void;
 	correlationId?: string;
+	/**
+	 * When the validated Access token expires, in epoch milliseconds. A cached admission never
+	 * outlives it. Optional: the hook does not pass it yet (see `admissionExpiryMs`).
+	 */
+	tokenExpiresAtMs?: number;
+}
+
+export const ADMISSION_CACHE_TTL_MS = 60_000;
+const ADMISSION_CACHE_MAX_ENTRIES = 500;
+
+interface CachedAdmission {
+	/** Without `pictureUrl`, which comes from the token each time and is not a reason to re-read. */
+	user: UserIdentity;
+	/** What Access said when this was computed; a different email or name means a fresh read. */
+	email: string;
+	name: string | null | undefined;
+	expiresAtMs: number;
+}
+
+/**
+ * Admitted sign-ins only, per isolate, keyed by Access `sub`. Admission is the one lookup every
+ * request repeats; tree membership, role and the private-people grant are deliberately not here,
+ * services re-read them per request (`requireTreeScope`), so a role change or removal bites at once.
+ *
+ * What it costs: a refusal is never cached and a request that redeems an invitation or creates the
+ * row always runs fresh, but pending invitations are only seen on a fresh read. So someone already
+ * admitted who is invited to a SECOND tree gets it up to `ADMISSION_CACHE_TTL_MS` later, and a
+ * member removed from their last tree can still be admitted by an isolate for up to the same time.
+ * Both are accepted: tree access itself is never served from here.
+ */
+const admissionCache = new Map<string, CachedAdmission>();
+
+/** Drops one person's cached admission, so this isolate's next request for them reads fresh. */
+export function forgetAdmission(accessSub: string): void {
+	admissionCache.delete(accessSub);
+}
+
+/** For tests: starts every case from an empty cache. */
+export function resetAdmissionCache(): void {
+	admissionCache.clear();
+}
+
+function rememberAdmission(accessSub: string, entry: CachedAdmission): void {
+	admissionCache.delete(accessSub);
+	if (admissionCache.size >= ADMISSION_CACHE_MAX_ENTRIES) {
+		// Map keeps insertion order, so the first key is the oldest.
+		const oldest = admissionCache.keys().next();
+		if (!oldest.done) admissionCache.delete(oldest.value);
+	}
+	admissionCache.set(accessSub, entry);
+}
+
+/** The token's expiry caps the entry, so a cached admission cannot outlast the sign-in it came from. */
+function admissionExpiryMs(nowMs: number, tokenExpiresAtMs: number | undefined): number {
+	const expiresAtMs = nowMs + ADMISSION_CACHE_TTL_MS;
+	return tokenExpiresAtMs === undefined ? expiresAtMs : Math.min(expiresAtMs, tokenExpiresAtMs);
 }
 
 /**
@@ -50,14 +106,38 @@ export async function resolveUser(
 			notAdmitted: null
 		};
 	}
+	const now = options.now ?? new Date();
+	const cached = admissionCache.get(identity.accessSub);
+	if (
+		cached &&
+		cached.expiresAtMs > now.getTime() &&
+		cached.email === identity.email &&
+		cached.name === identity.name
+	) {
+		return {
+			user: { ...cached.user, ...(identity.pictureUrl && { pictureUrl: identity.pictureUrl }) },
+			notAdmitted: null
+		};
+	}
 	const db = getDb(d1);
 	const admitted = await new UserRepository(db).admitFromAccess(
 		identity,
 		options.fallbackOwnerEmail,
-		options.now ?? new Date()
+		now
 	);
 	if (admitted) {
 		const { joined, ...user } = admitted;
+		// Not when the row was just made or invitations were just taken up: those paths must run
+		// fresh each time they apply, and a hit must never claim `isNewUser`.
+		if (!user.isNewUser && joined.length === 0) {
+			const { pictureUrl: _picture, ...cacheable } = user;
+			rememberAdmission(identity.accessSub, {
+				user: cacheable,
+				email: identity.email,
+				name: identity.name,
+				expiresAtMs: admissionExpiryMs(now.getTime(), options.tokenExpiresAtMs)
+			});
+		}
 		if (joined.length > 0) {
 			const notifying = new MemberService(db, undefined, options.mailer).notifyInvitersOfJoin(
 				user,

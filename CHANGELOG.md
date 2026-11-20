@@ -7,6 +7,11 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 
 ## 2026-11-16 to 2026-11-22
 
+### Changed
+
+- **Faster sign-in checks.** A returning member is admitted in one database round trip, then from a
+  60-second cache. A person newly invited to a second tree gets it up to a minute later.
+
 ### Security
 
 - **A role change withdraws the private-people grant.** Promoting then demoting a member no longer
