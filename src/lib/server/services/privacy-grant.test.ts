@@ -72,6 +72,27 @@ describe('a manager lets a viewer or contributor read private people (ADR-015)',
 		expect(await searchIds(s.treeId, 'Selfton', s.guest)).toEqual([]);
 	});
 
+	it('withdraws the grant when the member changes role, so a later demotion does not revive it', async () => {
+		const s = await setupGrant('viewer');
+		const members = new MemberService(t.db);
+		await members.setCanSeePrivate(s.treeId, s.guest.userId, true, s.owner.context);
+		expect(await searchIds(s.treeId, 'Selfton', s.guest)).toHaveLength(2);
+		// setCanSeePrivate leaves the version alone, so a fresh one is only needed after each change.
+		let member = (await members.list(s.treeId, s.owner.context)).members.find(
+			(m) => m.userId === s.guest.userId
+		)!;
+		for (const role of ['editor', 'viewer'] as const) {
+			member = await members.changeRole(
+				s.treeId,
+				s.guest.userId,
+				{ role, version: member.version },
+				s.owner.context
+			);
+		}
+		expect(member.canSeePrivate).toBe(false);
+		expect(await searchIds(s.treeId, 'Selfton', s.guest)).toEqual([]);
+	});
+
 	it('still refuses a granted contributor a write that touches a private person', async () => {
 		const s = await setupGrant('contributor');
 		await new MemberService(t.db).setCanSeePrivate(s.treeId, s.guest.userId, true, s.owner.context);

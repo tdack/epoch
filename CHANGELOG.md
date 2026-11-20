@@ -5,6 +5,13 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-11-16 to 2026-11-22
+
+### Security
+
+- **A role change withdraws the private-people grant.** Promoting then demoting a member no longer
+  leaves them able to read living people; a manager grants it again deliberately.
+
 ## 2026-11-09 to 2026-11-15
 
 ### Added

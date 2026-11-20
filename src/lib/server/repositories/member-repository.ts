@@ -108,7 +108,9 @@ export class MemberRepository {
 
 	/**
 	 * Set a member's role if their version is still `expectedVersion` and the change leaves the tree
-	 * an owner. False means one of those failed; the caller reads the row to say which.
+	 * an owner. False means one of those failed; the caller reads the row to say which. A different
+	 * role also withdraws the private-people grant (ADR-015), so demoting an editor back to viewer
+	 * cannot revive a decision the manager made about the old role.
 	 */
 	async changeRole(
 		treeId: string,
@@ -120,7 +122,12 @@ export class MemberRepository {
 	): Promise<boolean> {
 		const update = this.db
 			.update(treeMemberships)
-			.set({ role, version: sql`${treeMemberships.version} + 1`, updatedAt: now })
+			.set({
+				role,
+				canSeePrivate: sql`case when ${treeMemberships.role} = ${role} then ${treeMemberships.canSeePrivate} else 0 end`,
+				version: sql`${treeMemberships.version} + 1`,
+				updatedAt: now
+			})
 			.where(
 				and(
 					eq(treeMemberships.treeId, treeId),
