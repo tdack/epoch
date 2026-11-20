@@ -13,6 +13,8 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   60-second cache. A person newly invited to a second tree gets it up to a minute later.
 - **Fewer repeated reads on tree pages.** A tree's membership and privacy settings are read once per
   request and shared by the layout, the page and its services, never kept between requests.
+- **Database calls in the request log.** Each request's log line now carries how many D1 statements
+  and round trips it made.
 
 ### Security
 

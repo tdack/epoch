@@ -1,7 +1,8 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { CF_ACCESS_TEAM_DOMAIN } from '$app/env/public';
 import { CF_ACCESS_AUD, ACCESS_BYPASS_DEV } from '$app/env/private';
-import { getPlatformBindings } from '#lib/server/platform.js';
+import { getPlatformBindings, type PlatformBindings } from '#lib/server/platform.js';
+import { countingD1, type D1Counts } from '#lib/server/db/counting-d1.js';
 import {
 	extractAccessJwt,
 	isDevBypassEnabled,
@@ -53,7 +54,10 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	event.locals.notAdmitted = null;
 	event.locals.hostTree = null;
 
-	const bindings = getPlatformBindings();
+	// Every D1 call this request makes is counted for the request log line (ADR-085), so production
+	// shows what a page costs. The binding is wrapped, never replaced: a proxy over the env changes
+	// only `DB`, since spreading the runtime's env object is not guaranteed to copy its bindings.
+	const { env: bindings, counts: d1Counts } = withCountedDb(getPlatformBindings());
 
 	// Populate event.platform for SvelteKit handlers expecting platform.env
 	const mutableEvent = event as {
@@ -61,8 +65,13 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	};
 	if (!mutableEvent.platform) {
 		mutableEvent.platform = { env: bindings, context: {}, caches: globalThis.caches };
-	} else if (!mutableEvent.platform.env) {
-		mutableEvent.platform.env = bindings;
+	} else {
+		// A fresh platform object, so the shared env the runtime handed in is never mutated.
+		const given = mutableEvent.platform.env as PlatformBindings | undefined;
+		mutableEvent.platform = {
+			...mutableEvent.platform,
+			env: given ? withCountedDb(given, d1Counts).env : bindings
+		};
 	}
 
 	// Migrations under drizzle/ are the only schema source. Say so plainly instead of letting the
@@ -341,9 +350,30 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 				? { user: user.email, sub: user.accessSub, userId: user.id }
 				: {}
 		)
-		.info('request', { status: response.status, durationMs: Date.now() - startedAt });
+		.info('request', {
+			status: response.status,
+			durationMs: Date.now() - startedAt,
+			...(d1Counts && { d1Statements: d1Counts.statements, d1RoundTrips: d1Counts.roundTrips })
+		});
 	return response;
 };
+
+/**
+ * The env with its `DB` counted into `counts` (a fresh pair when none is given), so the hook's own
+ * reads and every route's add to one tally. Without a `DB` it is returned as it is.
+ */
+function withCountedDb(
+	env: PlatformBindings,
+	counts?: D1Counts | null
+): { env: PlatformBindings; counts: D1Counts | null } {
+	if (!env.DB) return { env, counts: counts ?? null };
+	const counted = countingD1(env.DB, counts ?? undefined);
+	const wrapped = new Proxy(env, {
+		get: (target, prop, receiver) =>
+			prop === 'DB' ? counted.db : Reflect.get(target, prop, receiver)
+	});
+	return { env: wrapped, counts: counted.counts };
+}
 
 /** A bare 404 for a tree host that serves nothing here: it names nothing, so it cannot tell what exists. */
 function notFound(correlationId: string): Response {

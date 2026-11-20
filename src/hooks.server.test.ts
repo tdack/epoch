@@ -127,3 +127,41 @@ describe('handle: the public-read challenge (ADR-084)', () => {
 		expect((await run('/api/trees/pub/people', pass).result).status).toBe(403);
 	});
 });
+
+describe('handle: the request log line (ADR-085)', () => {
+	it("counts the route's D1 calls on the request's log line", async () => {
+		const statement = { bind: () => statement, first: async () => null };
+		const previous = bindings.DB;
+		bindings.DB = { prepare: () => statement };
+		try {
+			vi.mocked(validateAccessJwt).mockResolvedValue(VALIDATED);
+			vi.mocked(resolveUser).mockResolvedValue({
+				user: { id: 'u', accessSub: 's', email: 'a@b.test', name: 'A' },
+				notAdmitted: null
+			});
+			const resolve = vi.fn(async (event: { platform?: { env?: { DB?: unknown } } }) => {
+				const db = event.platform?.env?.DB as { prepare: (sql: string) => typeof statement };
+				await db.prepare('select 1').bind().first();
+				await db.prepare('select 2').first();
+				return new Response('ok');
+			});
+			const event = {
+				url: new URL('https://epoch.test/api/trees'),
+				request: new Request('https://epoch.test/api/trees'),
+				locals: {},
+				isDataRequest: false,
+				cookies: { get: () => undefined },
+				platform: undefined
+			};
+			await handle({ event, resolve } as unknown as Parameters<typeof handle>[0]);
+			const line = vi
+				.mocked(console.log)
+				.mock.calls.map((call) => String(call[0]))
+				.find((text) => text.includes('"request"') || text.includes('request'));
+			expect(line).toMatch(/d1RoundTrips"?:\s*2/);
+			expect(line).toMatch(/d1Statements"?:\s*2/);
+		} finally {
+			bindings.DB = previous;
+		}
+	});
+});

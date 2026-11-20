@@ -13,14 +13,17 @@ const ROUND_TRIP_READS = new Set<PropertyKey>(['first', 'all', 'run', 'raw']);
  * and the round trips they cost, so a change can be shown to cut them. Each statement method adds one
  * to both counts, `batch` adds its statement count and one round trip, and `exec` adds one to each.
  * Everything else passes through untouched, so `drizzle(db)` works unchanged. It costs nothing per
- * statement beyond those two increments, but it is not for production paths: they should read the
- * counts only where the request log already does.
+ * statement beyond those two increments, so `hooks.server.ts` wraps every request's binding with it
+ * and logs the tally (ADR-085).
  *
  * `bind` returns a new statement in D1, so the wrapper must wrap that too; `batch` is given the
  * unwrapped statements, since D1 checks that they came from its own `prepare`.
  */
-export function countingD1(d1: D1Database): { db: D1Database; counts: D1Counts } {
-	const counts: D1Counts = { statements: 0, roundTrips: 0 };
+export function countingD1(
+	d1: D1Database,
+	/** Shared with another wrapper, so two bindings add to one tally. */
+	counts: D1Counts = { statements: 0, roundTrips: 0 }
+): { db: D1Database; counts: D1Counts } {
 	const originals = new WeakMap<object, D1PreparedStatement>();
 
 	const countRoundTrip = (statements: number) => {
