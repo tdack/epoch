@@ -11,6 +11,8 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 
 - **Faster sign-in checks.** A returning member is admitted in one database round trip, then from a
   60-second cache. A person newly invited to a second tree gets it up to a minute later.
+- **Fewer repeated reads on tree pages.** A tree's membership and privacy settings are read once per
+  request and shared by the layout, the page and its services, never kept between requests.
 
 ### Security
 

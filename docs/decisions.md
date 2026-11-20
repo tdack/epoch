@@ -88,3 +88,4 @@ Each decision lives in `docs/adr/ADR-NNN.md`; a new ADR takes the next number an
 | 82 | A GEDCOM OBJE is a media record with files and links | [ADR-082.md](adr/ADR-082.md) | Proposed |
 | 83 | DB tests run inside workerd with Cloudflare's Vitest plugin | [ADR-083.md](adr/ADR-083.md) | Implemented |
 | 84 | Anonymous public-tree reads need a Turnstile pass | [ADR-084.md](adr/ADR-084.md) | Implemented |
+| 85 | One round trip to admit, a 60-second admission cache, tree scope read once per request | [ADR-085.md](adr/ADR-085.md) | Implemented |
