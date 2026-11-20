@@ -338,6 +338,11 @@ export class MemberRepository {
 
 	/** Every unexpired invitation to this address, in any tree. */
 	async pendingFor(email: string, now: Date) {
+		return this.pendingQuery(email, now);
+	}
+
+	/** The unexecuted `pendingFor` read, for a caller that sends it in a batch with others. */
+	pendingQuery(email: string, now: Date) {
 		return this.db
 			.select()
 			.from(treeInvitations)

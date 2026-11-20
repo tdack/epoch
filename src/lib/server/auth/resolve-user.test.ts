@@ -7,6 +7,7 @@ import {
 	type TestDatabase
 } from '../testing/d1';
 import { installMeta, treeInvitations, treeMemberships, users } from '../db/schema';
+import type { D1Database } from '@cloudflare/workers-types';
 import type { InvitationAcceptedEmail, InvitationMailer } from '../services/invitation-mailer';
 import { resolveUser, type ResolveOptions } from './resolve-user';
 
@@ -28,6 +29,39 @@ async function withOwner(email: string | null, run: () => Promise<void>) {
 	} finally {
 		await t.db.delete(installMeta);
 	}
+}
+
+/**
+ * Counts D1 round trips: one per `batch`, and one per statement run on its own (`first`, `all`,
+ * `run`, `raw`). `bind` hands back a new statement, so it is wrapped again. Kept local: the count
+ * is only meaningful to the tests that assert it.
+ */
+function countRoundTrips(d1: D1Database): { d1: D1Database; count: () => number } {
+	let total = 0;
+	const wrapStatement = (statement: object): object =>
+		new Proxy(statement, {
+			get(target, prop, receiver) {
+				const value = Reflect.get(target, prop, receiver);
+				if (typeof value !== 'function') return value;
+				return (...args: unknown[]) => {
+					if (prop === 'first' || prop === 'all' || prop === 'run' || prop === 'raw') total++;
+					const result = value.apply(target, args);
+					return prop === 'bind' ? wrapStatement(result) : result;
+				};
+			}
+		});
+	const counted = new Proxy(d1, {
+		get(target, prop) {
+			const value = Reflect.get(target, prop, target) as unknown;
+			if (typeof value !== 'function') return value;
+			return (...args: unknown[]) => {
+				if (prop === 'batch') total++;
+				const result = value.apply(target, args);
+				return prop === 'prepare' ? wrapStatement(result) : result;
+			};
+		}
+	});
+	return { d1: counted, count: () => total };
 }
 
 async function userRowsFor(accessSub: string) {
@@ -112,6 +146,24 @@ describe('resolveUser', () => {
 			expect(admission.user?.pictureUrl).toBe('https://lh3.googleusercontent.com/a');
 			expect(JSON.stringify(await userRowsFor('sub-pic'))).not.toContain('googleusercontent');
 		});
+	});
+
+	it('admits a returning member in one D1 round trip', async () => {
+		const member = await createTestUser(t.db, 'returning');
+		await createTestTree(t.db, member);
+		const identity = {
+			accessSub: member.context.user.accessSub,
+			email: member.context.user.email,
+			name: member.context.user.name
+		};
+		const first = await resolveUser(t.d1, identity, asOwnerless);
+		expect(first.user?.id).toBe(member.userId);
+
+		const counting = countRoundTrips(t.d1);
+		const again = await resolveUser(counting.d1, identity, asOwnerless);
+		expect(again.user?.id).toBe(member.userId);
+		// It was four reads in a row before they were batched.
+		expect(counting.count()).toBe(1);
 	});
 
 	it('turns a stranger away and stores nothing about them', async () => {

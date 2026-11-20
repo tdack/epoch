@@ -1,7 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { getDb } from '../db';
 import type { AccessIdentity, UserIdentity } from '../domain/identity';
-import { InstallRepository } from '../repositories/install-repository';
 import { UserRepository } from '../repositories/user-repository';
 import type { InvitationMailer } from '../services/invitation-mailer';
 import { MemberService } from '../services/member-service';
@@ -52,13 +51,9 @@ export async function resolveUser(
 		};
 	}
 	const db = getDb(d1);
-	const ownerEmail =
-		(await new InstallRepository(db).findOwnerEmail()) ??
-		options.fallbackOwnerEmail?.trim().toLowerCase() ??
-		null;
 	const admitted = await new UserRepository(db).admitFromAccess(
 		identity,
-		ownerEmail,
+		options.fallbackOwnerEmail,
 		options.now ?? new Date()
 	);
 	if (admitted) {

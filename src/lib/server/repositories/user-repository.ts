@@ -12,6 +12,7 @@ import type { AccessIdentity, UserIdentity, TreeMembership } from '../domain/ide
 import type { TreeRole } from '../../shared/roles';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
+import { InstallRepository } from './install-repository';
 import { MemberRepository, memberLabel, type JoinedInvitation } from './member-repository';
 
 export class UserRepository {
@@ -27,24 +28,46 @@ export class UserRepository {
 	 * `users` row behind: their address is personal data Epoch has no use for. A known user who no
 	 * longer holds a membership keeps their row (change history points at it) but is not updated.
 	 *
-	 * @param ownerEmail The install owner, lower-cased; null when there is none.
+	 * Everything the decision needs is read in one batch, so a returning member costs one D1 round
+	 * trip instead of four; this runs on every signed-in request. A new user has no membership, so
+	 * looking membership up through their (not yet existing) row is the same answer as by `sub`.
+	 *
+	 * @param fallbackOwnerEmail Who owns the install while `install_meta` has no row; null for none.
 	 */
 	async admitFromAccess(
 		identity: AccessIdentity,
-		ownerEmail: string | null,
+		fallbackOwnerEmail: string | null,
 		now: Date
 	): Promise<(UserIdentity & { joined: JoinedInvitation[] }) | null> {
+		const members = new MemberRepository(this.db);
+		const [ownerRows, pending, userRows] = await this.db.batch([
+			new InstallRepository(this.db).ownerEmailQuery(),
+			members.pendingQuery(identity.email, now),
+			this.db
+				.select({
+					id: users.id,
+					accessSub: users.accessSub,
+					email: users.email,
+					name: users.name,
+					// "users"."id" is spelled out: drizzle prints a lone column unqualified, and inside this
+					// subquery a bare `id` would mean the membership's own.
+					hasMembership: sql<number>`exists (select 1 from ${treeMemberships} where ${treeMemberships.userId} = "users"."id")`
+				})
+				.from(users)
+				.where(eq(users.accessSub, identity.accessSub))
+				.limit(1)
+		]);
+		const ownerEmail =
+			ownerRows[0]?.ownerEmail.trim().toLowerCase() ??
+			fallbackOwnerEmail?.trim().toLowerCase() ??
+			null;
 		const isInstallOwner =
 			ownerEmail !== null && identity.email.trim().toLowerCase() === ownerEmail;
-		const members = new MemberRepository(this.db);
-		const pending = await members.pendingFor(identity.email, now);
-		const isAdmitted =
-			isInstallOwner ||
-			pending.length > 0 ||
-			(await this.hasAnyMembershipBySub(identity.accessSub));
+		const existing = userRows[0];
+		const isAdmitted = isInstallOwner || pending.length > 0 || existing?.hasMembership === 1;
 		if (!isAdmitted) return null;
 
-		const user = await this.upsertUser(identity);
+		const user = await this.upsertUser(identity, existing);
 		const joined = await members.redeem(user, pending, now);
 		return {
 			...user,
@@ -75,24 +98,11 @@ export class UserRepository {
 		return row !== undefined;
 	}
 
-	private async hasAnyMembershipBySub(accessSub: string): Promise<boolean> {
-		const row = await this.db
-			.select({ id: treeMemberships.id })
-			.from(treeMemberships)
-			.innerJoin(users, eq(users.id, treeMemberships.userId))
-			.where(eq(users.accessSub, accessSub))
-			.limit(1)
-			.get();
-		return row !== undefined;
-	}
-
-	private async upsertUser(identity: AccessIdentity): Promise<UserIdentity> {
-		const existing = await this.db
-			.select()
-			.from(users)
-			.where(eq(users.accessSub, identity.accessSub))
-			.get();
-
+	/** @param existing The row already read for this `sub`, so the common case needs no second read. */
+	private async upsertUser(
+		identity: AccessIdentity,
+		existing: Pick<UserIdentity, 'id' | 'accessSub' | 'email' | 'name'> | undefined
+	): Promise<UserIdentity> {
 		if (existing) {
 			// The name is only a starting value from Access: the person can change it on their profile,
 			// and syncing it here would undo that on the next request. Email stays Access's to say.
