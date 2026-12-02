@@ -5,6 +5,18 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-11-30 to 2026-12-06
+
+### Security
+
+- **Tree deletion hardens against `NO ACTION` foreign keys (audit High #1).**
+  `TreeRepository.delete` now pre-deletes the `note_attachments`, `citations` and
+  `place_locations` rows for the tree before removing the tree itself, so the delete no longer
+  relies on the order SQLite applies its cascades. A schema-introspection test fails when a new
+  key into a tree-owned table is neither cascading, nulling, nor pre-deleted. The unpatched
+  delete did not abort in workerd D1 (SQLite defers FK checks until statement end), so this is a
+  defense-in-depth change for engines that run them per statement.
+
 ## 2026-11-16 to 2026-11-22
 
 ### Changed
