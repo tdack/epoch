@@ -950,7 +950,12 @@ export class MediaService {
 		} catch (err) {
 			// Otherwise unreachable and still counted against the quota, and the upload unusable.
 			await bucket.delete(objectKey).catch(() => undefined);
-			await this.uploads.releaseMediaClaim(input.sessionId).catch(() => undefined);
+			await this.uploads.releaseMediaClaim(input.sessionId).catch((releaseErr) =>
+				console.error('Failed to release media upload claim:', {
+					sessionId: input.sessionId,
+					releaseErr
+				})
+			);
 			throw err;
 		}
 		// A failed delete leaves staged bytes the lifecycle rule removes; the file already exists.
@@ -966,9 +971,14 @@ export class MediaService {
 	 * stores it. The key carries the session id as well as the row's, `media/<tree>/<fileId>-<sessionId>.<ext>`,
 	 * because the row's key alone is shared by every session that may fill the same file: two calls
 	 * would write one object, and the loser's cleanup on a refused change would delete the winner's
-	 * bytes. A session-scoped object is written by one caller only, so a retry after an undo writes a
-	 * fresh one, and a stale version's cleanup can only remove its own copy. The row is updated by the
-	 * logged `resolve_media_file`; if that is refused the copy is removed and the claim released.
+	 * bytes. A session-scoped object is written by one caller only, so a stale version's cleanup can
+	 * only remove its own copy. Resolving after an undo is a resolve like any other: it needs a fresh
+	 * upload session, so it writes a *new* session-scoped key rather than replacing the undone one.
+	 * The row is updated by the logged `resolve_media_file`; if that is refused the copy is removed
+	 * and the claim released.
+	 * shortcut: the object the undone resolve wrote is superseded, not deleted, so it lingers as an
+	 * unlinked object in R2 until the unlinked-files cleanup sweeps it. Delete it on undo once that
+	 * path is worth a second R2 call.
 	 */
 	async resolveFromUpload(
 		input: { sessionId: string; fileId: string; expectedVersion?: number },
@@ -1019,7 +1029,12 @@ export class MediaService {
 		} catch (err) {
 			// Only this call's copy: the key names its session, so no other one can be holding it.
 			await bucket.delete(objectKey).catch(() => undefined);
-			await this.uploads.releaseMediaClaim(input.sessionId).catch(() => undefined);
+			await this.uploads.releaseMediaClaim(input.sessionId).catch((releaseErr) =>
+				console.error('Failed to release media upload claim:', {
+					sessionId: input.sessionId,
+					releaseErr
+				})
+			);
 			throw err;
 		}
 		// Derived columns are not in a row image, so they are written outside the logged change. A
