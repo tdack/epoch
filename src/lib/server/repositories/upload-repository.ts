@@ -3,7 +3,7 @@ import type { DbClient } from '../db';
 import { uploadSessions } from '../db/schema';
 import type { UploadPurpose } from '../../shared/uploads';
 
-type UploadStatus = 'open' | 'complete' | 'aborted' | 'imported';
+type UploadStatus = 'open' | 'complete' | 'aborted' | 'imported' | 'consumed';
 
 export interface UploadSessionRow {
 	id: string;
@@ -138,6 +138,31 @@ export class UploadRepository {
 			.where(and(eq(uploadSessions.id, id), eq(uploadSessions.status, 'complete')))
 			.returning({ id: uploadSessions.id });
 		return changed.length > 0;
+	}
+
+	/**
+	 * Hands a finished session to one media store: only a `complete` session changes, so of two calls
+	 * on the same session exactly one sees true. `consumed` is closed to every part, abort, complete
+	 * and claim, so the loser cannot copy the staged bytes again.
+	 */
+	async claimForMedia(id: string): Promise<boolean> {
+		const changed = await this.db
+			.update(uploadSessions)
+			.set({ status: 'consumed' })
+			.where(and(eq(uploadSessions.id, id), eq(uploadSessions.status, 'complete')))
+			.returning({ id: uploadSessions.id });
+		return changed.length > 0;
+	}
+
+	/**
+	 * Returns a claim to `complete` when the store failed after taking it, so the same session can be
+	 * retried. Only a `consumed` session changes, so a release cannot reopen an aborted one.
+	 */
+	async releaseMediaClaim(id: string): Promise<void> {
+		await this.db
+			.update(uploadSessions)
+			.set({ status: 'complete' })
+			.where(and(eq(uploadSessions.id, id), eq(uploadSessions.status, 'consumed')));
 	}
 
 	/**
