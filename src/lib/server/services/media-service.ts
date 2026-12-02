@@ -897,11 +897,11 @@ export class MediaService {
 
 	/**
 	 * Turns a finished `media` upload session into a file: checks the bytes, copies the staged
-	 * object to its final `media/<tree>/<id>.<ext>` key and records the row. R2 has no rename, so
-	 * the copy streams object to object and the staged object is deleted after the row exists. Every
-	 * refusal happens before the copy, and the session is claimed with one conditional update, so of
-	 * two calls on one upload exactly one stores it. A copy or record that fails releases the claim,
-	 * so a transient failure leaves the upload usable.
+	 * object to its final `media/<treeId>/<mediaId>.<ext>` key and records the row. R2 has no rename,
+	 * so the copy streams object to object and the staged object is deleted after the row exists.
+	 * Every refusal happens before the copy, and the session is claimed with one conditional update,
+	 * so of two calls on one upload exactly one stores it. A copy or record that fails releases the
+	 * claim, so a transient failure leaves the upload usable.
 	 */
 	async recordFromUpload(
 		input: { sessionId: string; entityId: string; title: string },
@@ -968,17 +968,18 @@ export class MediaService {
 	 * file…"). The checks are `recordFromUpload`'s, in the same order: the session is the caller's,
 	 * the bytes are sniffed, the per-file cap and the quota are applied, and every refusal comes before
 	 * the copy. The session is claimed before the copy, so of two calls on one upload exactly one
-	 * stores it. The key carries the session id as well as the row's, `media/<tree>/<fileId>-<sessionId>.<ext>`,
-	 * because the row's key alone is shared by every session that may fill the same file: two calls
-	 * would write one object, and the loser's cleanup on a refused change would delete the winner's
-	 * bytes. A session-scoped object is written by one caller only, so a stale version's cleanup can
-	 * only remove its own copy. Resolving after an undo is a resolve like any other: it needs a fresh
-	 * upload session, so it writes a *new* session-scoped key rather than replacing the undone one.
+	 * stores it. The key carries the session id as well as the row's,
+	 * `media/<treeId>/<fileId>-<sessionId>.<ext>`, because the row's key alone is shared by every
+	 * session that may fill the same file: two calls would write one object, and the loser's
+	 * cleanup on a refused change would delete the winner's bytes. A session-scoped object is
+	 * written by one caller only, so a stale version's cleanup can only remove its own copy.
+	 * Resolving after an undo is a resolve like any other: it needs a fresh upload session, so it
+	 * writes a *new* session-scoped key rather than replacing the undone one.
 	 * The row is updated by the logged `resolve_media_file`; if that is refused the copy is removed
 	 * and the claim released.
 	 * shortcut: the object the undone resolve wrote is superseded, not deleted, so it lingers as an
-	 * unlinked object in R2 until the unlinked-files cleanup sweeps it. Delete it on undo once that
-	 * path is worth a second R2 call.
+	 * unlinked object in R2 until the unlinked-files cleanup sweeps it, and it counts against the
+	 * tree's media quota until then. Delete it on undo once that path is worth a second R2 call.
 	 */
 	async resolveFromUpload(
 		input: { sessionId: string; fileId: string; expectedVersion?: number },

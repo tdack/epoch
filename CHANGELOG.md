@@ -5,6 +5,14 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-11-30 to 2026-12-06
+
+### Security
+
+- **A race on media upload resolution can no longer delete another's bytes.** An upload session is
+  claimed once before its bytes are copied, and each resolve writes its own object key, so two
+  concurrent resolutions of one file cannot overwrite or delete each other's stored file.
+
 ## 2026-11-16 to 2026-11-22
 
 ### Changed

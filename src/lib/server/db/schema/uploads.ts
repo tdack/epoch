@@ -21,6 +21,8 @@ export const uploadSessions = sqliteTable(
 		partSizeBytes: integer('part_size_bytes').notNull(),
 		totalBytes: integer('total_bytes').notNull(),
 		partsJson: text('parts_json').notNull().default('{}'),
+		// `consumed` is a finished session whose bytes a media store has taken, so a second resolve
+		// of the same upload is refused instead of copying them again.
 		status: text('status', { enum: ['open', 'complete', 'aborted', 'imported', 'consumed'] })
 			.notNull()
 			.default('open'),

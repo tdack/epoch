@@ -67,9 +67,10 @@ before deleting `trees`, and add integration fixtures covering all three referen
 
 **Locations**
 
-- `src/lib/server/services/media-service.ts:905-954`
-- `src/lib/server/services/media-service.ts:964-1021`
-- `src/lib/server/repositories/upload-repository.ts:134-141`
+- `src/lib/server/services/media-service.ts:906-964`
+- `src/lib/server/services/media-service.ts:984-1051`
+- `src/lib/server/repositories/upload-repository.ts:148-166`
+- `src/lib/server/db/schema/uploads.ts:26`
 
 **Cause.** `recordFromUpload` and `resolveFromUpload` check `session.status !== 'complete'` without
 claiming the session before `bucket.put`. In `resolveFromUpload`, concurrent callers share the
@@ -84,11 +85,27 @@ bypass.
 `claimForImport` does) before copying bytes, and stop the loser's cleanup from deleting an object
 the winner claimed or committed.
 
+**Implemented** on `fix/audit-high-2-media-resolve-race` (2026-12-03). `UploadRepository.claimForMedia`
+moves a `complete` session to `consumed` in one conditional update, so of two calls on one upload
+exactly one stores it, and `UploadRepository.releaseMediaClaim` returns the claim to `complete` when
+the copy or the row write fails, so a transient failure leaves the upload usable. `resolveFromUpload`
+writes a session-scoped key, `media/<treeId>/<fileId>-<sessionId>.<ext>`, so one object is written by
+one caller only and a refused change's cleanup can remove only its own copy. `recordFromUpload`
+claims the session too, which closes the duplicate-row and quota-bypass path. The new `consumed`
+status is a value in the schema's TypeScript enum only, so it needs no migration.
+
+**Residual.** A crash between the claim and the copy leaves the session `consumed` and unusable: the
+upload sweep closes only `open` sessions, so the row lingers until its tree is deleted. Its staged
+bytes are removed by the `staging/` lifecycle rule. A resolve after an undo needs a fresh upload
+session and writes a new key, so the object the undo left behind is superseded rather than replaced:
+it lingers as an unlinked object until a manager runs the unlinked-files cleanup, and it counts
+against the tree's media quota until then.
+
 **Checklist**
 
-- [ ] Claim the upload session with a conditional status transition before `bucket.put`
-- [ ] Keep the loser's cleanup from deleting an object the winner claimed or committed
-- [ ] Cover the racing resolution with a test that asserts the bytes survive
+- [x] Claim the upload session with a conditional status transition before `bucket.put`
+- [x] Keep the loser's cleanup from deleting an object the winner claimed or committed
+- [x] Cover the racing resolution with a test that asserts the bytes survive
 
 #### 3. Archive import is not retry-safe, and concurrent imports are unserialised — [HIGH]
 
