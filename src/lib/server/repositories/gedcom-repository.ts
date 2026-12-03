@@ -4,7 +4,7 @@
  * only place those modules meet D1.
  */
 
-import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import { availableTreeSlug, nextTreePosition } from './tree-repository';
 import {
 	changeLog,
@@ -32,6 +32,7 @@ import {
 	type DbClient
 } from '../db';
 import { dateColumnsFor, type EventDateColumns } from '../domain/date-columns';
+import { ConcurrencyConflictError } from '../domain/errors';
 import type { ExportRows } from '../gedcom/export-payload';
 import {
 	eventContentKey,
@@ -89,6 +90,12 @@ export interface ImportWritten {
 	familiesCount: number;
 	eventsCount: number;
 }
+
+/** The abort `failIf` provokes, matched exactly as `ChangeStore` matches its own guards. */
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
+
+const IMPORT_SUPERSEDED =
+	'Another import took this tree over while this one ran. Import the file again.';
 
 type EventValues = typeof events.$inferInsert & {
 	dateQualifier: EventDateColumns['dateQualifier'];
@@ -192,6 +199,22 @@ export class GedcomRepository {
 	 * shortcut: D1 gives a batch 30 seconds, so a file too large to write in that time fails whole
 	 * and changes nothing; split it into resumable steps if real files reach that size.
 	 */
+	/**
+	 * A statement that inserts NULL into a NOT NULL column when `condition` holds, aborting the whole
+	 * batch: D1 offers no other way to make a check part of the transaction. Same shape as
+	 * `ChangeStore.failIf`, and the same error to match.
+	 */
+	private failIf(condition: SQL) {
+		const nulls = sql.join(
+			Object.keys(getTableColumns(changeLog)).map(() => sql`null`),
+			sql`, `
+		);
+		// Drizzle's typed insert-select cannot take a raw `select ... where <condition>` guard.
+		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
+			sql`select ${nulls} where ${condition}`
+		);
+	}
+
 	async writeImport({
 		treeId,
 		treeName,
@@ -208,6 +231,16 @@ export class GedcomRepository {
 			isNewTree: !isExistingTree
 		};
 		const { writes } = batch;
+		if (importJobId) {
+			// First, so nothing is deleted or inserted by a run whose job another import has taken over:
+			// the constraint failure rolls the whole batch back. Read at write time, not when the import
+			// was planned, so a job that expired while this one parsed cannot still commit its rows.
+			writes.unshift(
+				this.failIf(
+					sql`not exists (select 1 from import_job where id = ${importJobId} and status in ('pending', 'running'))`
+				)
+			);
+		}
 		// The submitter the header names becomes the tree's setting when it has none (ADR-075). Then the
 		// record is not kept, or an export would write it twice; otherwise it stays a root record
 		// unless it says what the setting already says.
@@ -502,11 +535,23 @@ export class GedcomRepository {
 						} satisfies ImportWritten & { mergedFamiliesCount: number }),
 						updatedAt: new Date()
 					})
-					.where(eq(importJobs.id, importJobId))
+					// Only a job still running may be marked: one that ended meanwhile keeps its row.
+					.where(
+						and(eq(importJobs.id, importJobId), inArray(importJobs.status, ['pending', 'running']))
+					)
 			);
 		}
 		const [first, ...rest] = writes;
-		if (first) await db.batch([first, ...rest]);
+		if (first) {
+			try {
+				await db.batch([first, ...rest]);
+			} catch (err) {
+				if (importJobId && GUARD_FAILURE.test(`${(err as Error)?.message ?? ''}`)) {
+					throw new ConcurrencyConflictError(IMPORT_SUPERSEDED, { reason: 'IMPORT_RUNNING' });
+				}
+				throw err;
+			}
+		}
 
 		return {
 			individualsCount: indValues.length,

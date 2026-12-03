@@ -7,6 +7,7 @@ import { crc32 } from '../gedcom/crc32';
 import { packGedzip } from '../gedcom/gedzip';
 import { FakeMediaBucket } from '../testing/fake-bucket';
 import { ImportJobService } from './import-job-service';
+import { STALE_IMPORT_JOB_MS } from '../repositories/import-job-repository';
 import { MAX_TREE_MEDIA_BYTES } from '../../shared/media';
 import {
 	addTestMember,
@@ -481,6 +482,28 @@ describe('importing an archive built in memory', () => {
 
 		expect(await run()).toMatchObject(first);
 		expect(await people()).toHaveLength(first.individualsCount);
+	});
+
+	it('writes nothing when the job was expired before the dataset step ran', async () => {
+		const s = await archiveSetup();
+		await s.jobs.create(
+			{
+				id: crypto.randomUUID(),
+				treeId: s.treeId,
+				r2ObjectKey: 'inline',
+				createdBy: s.owner.userId,
+				status: 'running'
+			},
+			new Date(Date.now() + STALE_IMPORT_JOB_MS + 1000)
+		);
+
+		await expect(s.service.importDataset(s.message, s.jobId)).rejects.toMatchObject({
+			status: 409
+		});
+		expect(
+			await t.db.select().from(individuals).where(eq(individuals.treeId, s.treeId))
+		).toHaveLength(0);
+		expect(await s.jobs.datasetResult(s.jobId)).toBeNull();
 	});
 
 	it('refuses a start on a tree another import holds, without spending the upload', async () => {
