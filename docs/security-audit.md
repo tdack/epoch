@@ -94,10 +94,13 @@ the winner claimed or committed.
 
 **Locations**
 
-- `src/lib/server/workflows/import-workflow.ts:85-111`
-- `src/lib/server/workflows/import-workflow.ts:149-151`
-- `src/lib/server/services/gedzip-import-service.ts:325-347`
-- `src/lib/server/repositories/gedcom-repository.ts:187-488`
+- `src/lib/server/workflows/import-workflow.ts:63-65, 93-121`
+- `src/lib/server/services/gedzip-import-service.ts:200-214, 336-364`
+- `src/lib/server/repositories/gedcom-repository.ts:194-208, 234-243, 523-554`
+- `src/lib/server/services/gedcom-service.ts:362-375, 396-439`
+- `src/lib/server/repositories/import-job-repository.ts:8-13, 45-80`
+- `src/lib/server/db/schema/imports.ts:21-23, 33-37`
+- `drizzle/0058_polite_lenny_balinger.sql:1-17`
 
 **Cause.** In `.gdz` archive imports, `import-dataset` returns its counts without recording
 completion before `complete-job` runs, so a workflow retry can re-run `archive.importDataset`
@@ -111,11 +114,50 @@ from concurrent imports.
 `.ged`) and check it on retry, and add a per-tree active-import constraint or lock that covers both
 the workflow and the synchronous imports.
 
+**Implemented** (branch `fix/audit-high-3-import-retry-lock`).
+
+- **The counts land with the rows.** `import_job.dataset_result` is written by the same
+  `writeImport` batch that writes the tree's rows, as its last statement, so the marker exists
+  exactly when the rows do. A retried `import-dataset` step reads it first and answers with the
+  committed counts instead of importing again.
+- **The write is fenced.** `writeImport` puts a `failIf` guard at index 0 of the batch: it aborts
+  the whole batch unless the job row is still `pending` or `running`. The check is read at write
+  time, not when the import was planned, so a job that expired while it parsed cannot commit. The
+  abort is reported as a `ConcurrencyConflictError`, which the workflow turns into a non-retryable
+  failure, because retrying a fenced write fails the same way.
+- **One import at a time per tree.** Migration `0058` adds the partial unique index
+  `idx_import_job_tree_active` on `import_job(tree_id)` where `status in ('pending', 'running')`.
+  The database refuses a second active row, so two requests that race past every application check
+  still cannot write the tree at once. The migration fails any pre-existing extra active rows for a
+  tree before the index is created.
+- **A dead import does not hold the tree for good.** `ImportJobRepository.create` fails an active
+  job whose heartbeat (`updated_at`) is older than `STALE_IMPORT_JOB_MS` (15 minutes) in the same
+  batch as its own insert, so an instance that died releases the tree.
+- **Synchronous imports take the same lock.** `GedcomService.runLockedImport` inserts a `running`
+  job row before the import and fails it if the import fails, so a small import in the request and
+  a queued one cannot write the tree at once.
+- **The refusal is a 409.** `ConcurrencyConflictError` is a `DomainError` with status 409, so
+  `errorResponse` answers 409 rather than a 500.
+
+**Residual and rollback notes.**
+
+- `wrangler rollback` restores the code, not the schema. Migration `0058` adds `dataset_result` and
+  `idx_import_job_tree_active`, and a rollback drops neither. Reverting this work needs a forward
+  migration that drops the index, and then the column once the old code no longer reads it
+  ([development.md](./development.md), "Database and migrations").
+- Old code running against the new schema does not know the index: its `import_job` insert carries
+  no stale-row cleanup and does not catch the unique-constraint failure, so an import that races
+  another returns 500 instead of 409.
+- A crashed synchronous import leaves its job row `running` with no further heartbeat, so its tree
+  answers 409 to every new import until the 15-minute expiry frees it.
+- A `.ged` import beats only at its start and at its own write, so one that runs longer than 15
+  minutes can be expired by a competing start, and its own write is then refused.
+
 **Checklist**
 
-- [ ] Record the dataset completion inside the import batch and check it on retry
-- [ ] Add a per-tree active-import constraint or lock across the workflow and the synchronous imports
-- [ ] Cover a retry of a committed archive import with a test
+- [x] Record the dataset completion inside the import batch and check it on retry
+- [x] Add a per-tree active-import constraint or lock across the workflow and the synchronous imports
+- [x] Cover a retry of a committed archive import with a test
 
 ### Medium
 

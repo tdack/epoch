@@ -7,8 +7,9 @@ export type ImportJobStatus = 'pending' | 'running' | 'complete' | 'failed';
 
 /**
  * How long an active job may go without touching `updated_at` before a new import may take the
- * tree. The workflow beats on every media batch, so a live import stays fresh; one whose instance
- * died stops being a lock rather than blocking the tree for good.
+ * tree. An archive import beats on every media batch; a `.ged` import beats at its start and at
+ * its own write, so a long one must finish inside this window or a competing start expires it.
+ * A job whose instance died stops being a lock rather than blocking the tree for good.
  */
 export const STALE_IMPORT_JOB_MS = 15 * 60 * 1000;
 

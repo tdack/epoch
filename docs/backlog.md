@@ -249,6 +249,18 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 
 ### GEDCOM import and export operations
 
+- **The import lock's rollback limit.** `wrangler rollback` restores the code, not the schema:
+  migration `0058` adds `dataset_result` and `idx_import_job_tree_active`, and a rollback drops
+  neither. Reverting the per-tree import lock needs a forward migration that drops the index, and
+  the column once the old code no longer reads it. The old code, run against the new schema,
+  answers 500 rather than 409 when an import races another. (ADR-074,
+  [security-audit.md](./security-audit.md) item 3)
+- **A crashed synchronous import holds its tree for up to 15 minutes.** The lock expires with the
+  job's heartbeat, and a request that dies leaves the row `running` with no further heartbeat, so
+  the tree answers 409 to every new import until the 15 minutes pass. A `.ged` import beats only at
+  its start and at its own write, so one that runs longer than that can be expired by a competing
+  start, and its own write is then refused. (ADR-074,
+  [security-audit.md](./security-audit.md) item 3)
 - **Job UX for import and export:** progress, cancellation, diagnostics, downloadable reports and
   retained job history. Progress is a status poll today. (ADR-040)
 - **Preview counts for preserved structures outside events.** The preview counts the lines kept

@@ -5,6 +5,14 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-11-30 to 2026-12-06
+
+### Security
+
+- **One import at a time per tree, and a retry cannot import twice.** An archive import that
+  already wrote answers with its committed counts instead of writing again, and a tree refuses a
+  second import with a 409 while another runs.
+
 ## 2026-11-16 to 2026-11-22
 
 ### Changed

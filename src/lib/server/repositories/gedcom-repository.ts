@@ -192,14 +192,6 @@ export class GedcomRepository {
 	}
 
 	/**
-	 * Persists parsed GEDCOM data as one D1 batch, so the import is all or nothing: a replace that
-	 * fails cannot leave the tree wiped or half written. Inserts are chunked to D1's bound-parameter
-	 * limit; the batch counts as one query against the per-invocation cap.
-	 *
-	 * shortcut: D1 gives a batch 30 seconds, so a file too large to write in that time fails whole
-	 * and changes nothing; split it into resumable steps if real files reach that size.
-	 */
-	/**
 	 * A statement that inserts NULL into a NOT NULL column when `condition` holds, aborting the whole
 	 * batch: D1 offers no other way to make a check part of the transaction. Same shape as
 	 * `ChangeStore.failIf`, and the same error to match.
@@ -215,6 +207,14 @@ export class GedcomRepository {
 		);
 	}
 
+	/**
+	 * Persists parsed GEDCOM data as one D1 batch, so the import is all or nothing: a replace that
+	 * fails cannot leave the tree wiped or half written. Inserts are chunked to D1's bound-parameter
+	 * limit; the batch counts as one query against the per-invocation cap.
+	 *
+	 * shortcut: D1 gives a batch 30 seconds, so a file too large to write in that time fails whole
+	 * and changes nothing; split it into resumable steps if real files reach that size.
+	 */
 	async writeImport({
 		treeId,
 		treeName,
