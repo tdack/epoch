@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { importJobs } from '../db/schema';
 import { NotFoundError } from '../domain/errors';
-import { ImportJobRepository } from '../repositories/import-job-repository';
+import { ImportJobRepository, STALE_IMPORT_JOB_MS } from '../repositories/import-job-repository';
 import {
 	addTestMember,
 	createTestDatabase,
@@ -23,16 +23,21 @@ afterAll(async () => {
 	await t.dispose();
 });
 
-async function setup() {
+async function setup({ createdAt, isJob = true }: { createdAt?: Date; isJob?: boolean } = {}) {
 	const owner = await createTestUser(t.db);
 	const treeId = await createTestTree(t.db, owner);
 	const jobId = crypto.randomUUID();
-	await new ImportJobService(t.db).create({
-		id: jobId,
-		treeId,
-		r2ObjectKey: `staging/gedcom-${treeId}-1.ged`,
-		createdBy: owner.userId
-	});
+	if (isJob) {
+		await new ImportJobService(t.db).create(
+			{
+				id: jobId,
+				treeId,
+				r2ObjectKey: `staging/gedcom-${treeId}-1.ged`,
+				createdBy: owner.userId
+			},
+			createdAt
+		);
+	}
 	return { owner, treeId, jobId };
 }
 
@@ -44,6 +49,7 @@ describe('ImportJobRepository', () => {
 			treeId: s.treeId,
 			status: 'pending',
 			result: null,
+			datasetResult: null,
 			error: null,
 			createdBy: s.owner.userId
 		});
@@ -58,6 +64,31 @@ describe('ImportJobRepository', () => {
 		await repo.fail(s.jobId, 'late');
 		const row = await t.db.select().from(importJobs).where(eq(importJobs.id, s.jobId)).get();
 		expect(row).toMatchObject({ status: 'complete', error: null, result: JSON.stringify(COUNTS) });
+	});
+
+	it('refuses a second active job on the tree with a concurrency conflict', async () => {
+		const s = await setup();
+		await expect(
+			new ImportJobRepository(t.db).create({
+				id: crypto.randomUUID(),
+				treeId: s.treeId,
+				r2ObjectKey: 'staging/other.ged',
+				createdBy: s.owner.userId
+			})
+		).rejects.toMatchObject({ status: 409, code: 'CONCURRENCY_CONFLICT' });
+	});
+
+	it('expires a stale active job and lets the new one take the tree', async () => {
+		const s = await setup({ createdAt: new Date(Date.now() - STALE_IMPORT_JOB_MS - 60_000) });
+		const repo = new ImportJobRepository(t.db);
+		await repo.create({
+			id: crypto.randomUUID(),
+			treeId: s.treeId,
+			r2ObjectKey: 'staging/next.ged',
+			createdBy: s.owner.userId
+		});
+		const stale = await repo.find(s.jobId);
+		expect(stale).toMatchObject({ status: 'failed', error: 'The previous import stopped responding.' });
 	});
 });
 
@@ -87,6 +118,17 @@ describe('ImportJobService', () => {
 		});
 	});
 
+	it('reads back the counts the dataset write committed', async () => {
+		const s = await setup();
+		const service = new ImportJobService(t.db);
+		expect(await service.datasetResult(s.jobId)).toBeNull();
+		await t.db
+			.update(importJobs)
+			.set({ datasetResult: JSON.stringify(COUNTS) })
+			.where(eq(importJobs.id, s.jobId));
+		expect(await service.datasetResult(s.jobId)).toEqual(COUNTS);
+	});
+
 	it('lets any member read it', async () => {
 		const s = await setup();
 		const viewer = await createTestUser(t.db);
@@ -111,7 +153,7 @@ describe('a large import', () => {
 	const FILE = '0 HEAD\n0 @I1@ INDI\n1 NAME Ann /Fox/\n0 TRLR';
 
 	it('records a pending job under the id the workflow instance is created with', async () => {
-		const s = await setup();
+		const s = await setup({ isJob: false });
 		const created: { id: string }[] = [];
 		const staged = new Map<string, string>();
 		const service = new GedcomService(t.db, {
@@ -142,7 +184,7 @@ describe('a large import', () => {
 	});
 
 	it('fails the job and removes the staged text when the instance cannot be created', async () => {
-		const s = await setup();
+		const s = await setup({ isJob: false });
 		const staged = new Map<string, string>();
 		const service = new GedcomService(t.db, {
 			bucket: {

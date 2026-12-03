@@ -33,8 +33,8 @@ export class ImportJobService {
 		this.users = new UserRepository(db);
 	}
 
-	create(job: NewImportJob): Promise<void> {
-		return this.jobs.create(job);
+	create(job: NewImportJob, now?: Date): Promise<void> {
+		return this.jobs.create(job, now);
 	}
 
 	start(id: string): Promise<void> {
@@ -59,6 +59,15 @@ export class ImportJobService {
 		return job?.status === 'complete' && job.result
 			? (JSON.parse(job.result) as ImportCounts)
 			: null;
+	}
+
+	/**
+	 * The counts the dataset write committed, read before the file is opened again. A retried
+	 * `import-dataset` step stops here, so a repeat never re-runs a replace over live data.
+	 */
+	async datasetResult(id: string): Promise<ImportCounts | null> {
+		const job = await this.jobs.find(id);
+		return job?.datasetResult ? (JSON.parse(job.datasetResult) as ImportCounts) : null;
 	}
 
 	/** The job's state for a member of its tree; 404 for everyone else, whatever the reason. */
