@@ -228,7 +228,7 @@ remove the runtime binding fallback at `hooks.server.ts:135-137`, and add a test
 - `src/lib/server/services/upload-service.ts:276-282`
 - `src/lib/server/services/upload-service.ts:373-384`
 - `src/lib/server/repositories/upload-repository.ts:121-128`
-- `src/lib/server/services/upload-service.test.ts:162-177, 357-370, 372-407, 409-435, 437-452`
+- `src/lib/server/services/upload-service.test.ts:162-177, 357-370, 372-407, 409-435, 437-452, 482-497`
 
 **Cause.** `complete` calls `closeOpen(session.id, 'complete')` and ignores its `boolean` return
 value. If a racing `discard`, `sweepExpired` or `abort` moved the session to `aborted`, `complete`
