@@ -1,5 +1,5 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
 	changeLog,
@@ -188,5 +188,55 @@ describe('ProfileService leave', () => {
 	it('is not for the public visitor', async () => {
 		const visitor: AuthenticatedContext = { user: PUBLIC_VISITOR, correlationId: 'v' };
 		await expect(service.leave('', bucket, visitor)).rejects.toThrow('Forbidden');
+	});
+
+	it('aborts when two co-owners leave concurrently, leaving exactly one owner', async () => {
+		const owner1 = await leaver('co1');
+		const owner2 = await leaver('co2');
+		const treeId = await createTestTree(t.db, owner1);
+		await addTestMember(t.db, treeId, owner2, 'owner');
+
+		const results = await Promise.allSettled([
+			service.leave(owner1.context.user.email, bucket, owner1.context),
+			service.leave(owner2.context.user.email, bucket, owner2.context)
+		]);
+
+		const fulfilled = results.filter((r) => r.status === 'fulfilled');
+		const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+
+		expect(fulfilled).toHaveLength(1);
+		expect(rejected).toHaveLength(1);
+		expect(rejected[0].reason).toMatchObject({
+			status: 409,
+			details: { soleOwnerTrees: [{ id: treeId }] }
+		});
+
+		const remainingOwners = await t.db
+			.select()
+			.from(treeMemberships)
+			.where(and(eq(treeMemberships.treeId, treeId), eq(treeMemberships.role, 'owner')));
+		expect(remainingOwners).toHaveLength(1);
+	});
+
+	it('keeps all memberships when leave is blocked for a sole owner who is also in another tree', async () => {
+		const user = await leaver('multi-role');
+		const otherOwner = await leaver('other-o');
+		const ownedTree = await createTestTree(t.db, user);
+		const editTree = await createTestTree(t.db, otherOwner);
+		await addTestMember(t.db, editTree, user, 'editor');
+
+		await expect(
+			new UserRepository(t.db).leave(user.context.user, new Date())
+		).rejects.toMatchObject({
+			status: 409,
+			details: { soleOwnerTrees: [{ id: ownedTree }] }
+		});
+
+		const memberships = await t.db
+			.select({ treeId: treeMemberships.treeId, role: treeMemberships.role })
+			.from(treeMemberships)
+			.where(eq(treeMemberships.userId, user.userId));
+		expect(memberships).toHaveLength(2);
+		expect(new Set(memberships.map((m) => m.treeId))).toEqual(new Set([ownedTree, editTree]));
 	});
 });

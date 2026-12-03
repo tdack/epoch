@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, gt, lt, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, gt, lt, sql, type SQL } from 'drizzle-orm';
 import type { DbClient } from '../db';
 import {
 	changeLog,
@@ -427,6 +427,17 @@ export class MemberRepository {
 		// typed insert-select cannot take a raw guard, as in change-store.
 		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
 			sql`select ${row} where changes() > 0`
+		);
+	}
+
+	/** Abort the batch as a guard failure when `condition` holds at this point in it. */
+	failIf(condition: SQL) {
+		const nulls = sql.join(
+			Object.keys(getTableColumns(changeLog)).map(() => sql`null`),
+			sql`, `
+		);
+		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
+			sql`select ${nulls} where ${condition}`
 		);
 	}
 }

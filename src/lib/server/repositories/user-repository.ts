@@ -10,10 +10,13 @@ import {
 } from '../db/schema';
 import type { AccessIdentity, UserIdentity, TreeMembership } from '../domain/identity';
 import type { TreeRole } from '../../shared/roles';
+import { LeaveBlockedError } from '../domain/errors';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { InstallRepository } from './install-repository';
 import { MemberRepository, memberLabel, type JoinedInvitation } from './member-repository';
+
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
 export class UserRepository {
 	constructor(private db: DbClient) {}
@@ -325,6 +328,8 @@ export class UserRepository {
 	): Promise<void> {
 		const userId = user.id;
 		const members = new MemberRepository(this.db);
+		const soleOwnerGuard = sql`exists (select 1 from tree_memberships m where m.user_id = ${userId} and m.role = 'owner'
+			and not exists (select 1 from tree_memberships o where o.tree_id = m.tree_id and o.role = 'owner' and o.user_id <> ${userId}))`;
 		const memberships = await this.db
 			.select({ treeId: treeMemberships.treeId })
 			.from(treeMemberships)
@@ -342,20 +347,34 @@ export class UserRepository {
 				correlationId
 			})
 		]);
-		await this.db.batch([
-			this.db.delete(userSettings).where(eq(userSettings.userId, userId)),
-			...departures,
-			// Catches a membership added after the read above; it is gone too, if unlogged.
-			this.db.delete(treeMemberships).where(eq(treeMemberships.userId, userId)),
-			this.db.delete(personMarks).where(eq(personMarks.userId, userId)),
-			this.db
-				.delete(treeInvitations)
-				.where(eq(treeInvitations.email, user.email.trim().toLowerCase())),
-			this.db
-				.update(researchTasks)
-				.set({ assigneeId: null })
-				.where(eq(researchTasks.assigneeId, userId)),
-			this.db.update(users).set({ avatarKey: null, updatedAt: now }).where(eq(users.id, userId))
-		]);
+		try {
+			await this.db.batch([
+				members.failIf(soleOwnerGuard),
+				this.db.delete(userSettings).where(eq(userSettings.userId, userId)),
+				...departures,
+				// Catches a membership added after the read above; it is gone too, if unlogged.
+				this.db.delete(treeMemberships).where(eq(treeMemberships.userId, userId)),
+				this.db.delete(personMarks).where(eq(personMarks.userId, userId)),
+				this.db
+					.delete(treeInvitations)
+					.where(eq(treeInvitations.email, user.email.trim().toLowerCase())),
+				this.db
+					.update(researchTasks)
+					.set({ assigneeId: null })
+					.where(eq(researchTasks.assigneeId, userId)),
+				this.db.update(users).set({ avatarKey: null, updatedAt: now }).where(eq(users.id, userId))
+			]);
+		} catch (error) {
+			const message = `${(error as Error)?.message ?? ''} ${(error as { cause?: Error })?.cause?.message ?? ''}`;
+			if (GUARD_FAILURE.test(message)) {
+				const soleOwnerTrees = await this.soleOwnerTrees(userId);
+				const names = soleOwnerTrees.map((tree) => tree.name).join(', ');
+				throw new LeaveBlockedError(
+					`You are the only owner of ${names || 'a tree'}. Make someone else an owner first.`,
+					{ isInstallOwner: false, soleOwnerTrees }
+				);
+			}
+			throw error;
+		}
 	}
 }
