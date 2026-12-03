@@ -5,7 +5,12 @@
  */
 
 import type { R2Bucket, ReadableStream as WorkersReadableStream } from '@cloudflare/workers-types';
-import { NotFoundError, PayloadTooLargeError, ValidationError } from '../domain/errors';
+import {
+	ConcurrencyConflictError,
+	NotFoundError,
+	PayloadTooLargeError,
+	ValidationError
+} from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
 import { sumStoredBytes } from '../media/stored-bytes';
 import { UploadRepository, type UploadSessionRow } from '../repositories/upload-repository';
@@ -85,6 +90,14 @@ function sessionDto(
 	};
 }
 
+/**
+ * The one shape `complete` answers with, whether this call assembled the object or another request
+ * holding the same parts did.
+ */
+function completedDto(session: UploadSessionRow): UploadCompleteDto {
+	return { sessionId: session.id, r2Key: session.r2Key, totalBytes: session.totalBytes };
+}
+
 /** R2 reports a multipart upload it no longer has as "does not exist" (NoSuchUpload on the wire). */
 function isMissingUploadError(err: unknown): boolean {
 	return err instanceof Error && /does not exist|NoSuchUpload/i.test(err.message);
@@ -147,7 +160,14 @@ export class UploadService {
 			// Counting again after the insert means at least the last of them sees the others.
 			if (input.purpose === 'media') await this.requireMediaRoom(input, now, true);
 		} catch (err) {
-			await this.discard(sessionId, r2Key, upload.uploadId);
+			// The id never left this call, so no other request can be using this upload: it is
+			// closed and aborted unconditionally, unlike `discard`, and there may be no row at all
+			// when the insert itself was what failed.
+			await this.uploads.closeOpen(sessionId, 'aborted');
+			await this.bucket
+				.resumeMultipartUpload(r2Key, upload.uploadId)
+				.abort()
+				.catch(() => undefined);
 			throw err;
 		}
 
@@ -224,17 +244,27 @@ export class UploadService {
 			await this.bucket.resumeMultipartUpload(session.r2Key, session.r2UploadId).complete(parts);
 		} catch {
 			await this.discard(session.id, session.r2Key, session.r2UploadId);
+			// A racing complete may have assembled these same parts a moment earlier; when its close
+			// is what the session now shows, that caller's success is this one's answer too.
+			const current = await this.uploads.find(session.id);
+			if (current?.status === 'complete') return completedDto(session);
 			throw new ValidationError('The upload could not be assembled; start it again');
 		}
 		const head = await this.bucket.head(session.r2Key);
 		if (!head || head.size !== session.totalBytes) {
-			// Already assembled, so it can no longer be aborted; the object itself goes.
-			await this.bucket.delete(session.r2Key).catch(() => undefined);
-			await this.uploads.closeOpen(session.id, 'aborted');
+			// Already assembled, so it can no longer be aborted; the object itself goes — but only
+			// when this call closed the session, since otherwise it is another request's result.
+			if (await this.uploads.closeOpen(session.id, 'aborted'))
+				await this.bucket.delete(session.r2Key).catch(() => undefined);
 			throw new ValidationError('The uploaded file is not the size that was declared');
 		}
-		await this.uploads.closeOpen(session.id, 'complete');
-		return { sessionId: session.id, r2Key: session.r2Key, totalBytes: session.totalBytes };
+		if (!(await this.uploads.closeOpen(session.id, 'complete'))) {
+			// Lost the close to a racing request: success only if that request completed it.
+			const current = await this.uploads.find(session.id);
+			if (current?.status !== 'complete')
+				throw new ConcurrencyConflictError('This upload was closed by another request');
+		}
+		return completedDto(session);
 	}
 
 	/**
@@ -325,9 +355,13 @@ export class UploadService {
 		return session;
 	}
 
-	/** Closes the session and drops its parts. R2 failing to abort leaves parts the 7-day rule removes. */
+	/**
+	 * Closes the session and drops its parts. Only the call that closed it aborts R2: a racing
+	 * complete may have assembled the same object, and its caller is about to hand that on. R2
+	 * failing to abort leaves parts the 7-day rule removes.
+	 */
 	private async discard(sessionId: string, r2Key: string, r2UploadId: string): Promise<void> {
-		await this.uploads.closeOpen(sessionId, 'aborted');
+		if (!(await this.uploads.closeOpen(sessionId, 'aborted'))) return;
 		await this.bucket
 			.resumeMultipartUpload(r2Key, r2UploadId)
 			.abort()
