@@ -16,6 +16,9 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   key into a tree-owned table is neither cascading, nulling, nor pre-deleted. The unpatched
   delete did not abort in workerd D1 (SQLite defers FK checks until statement end), so this is a
   defense-in-depth change for engines that run them per statement.
+- **A race on media upload resolution can no longer delete another's bytes.** An upload session is
+  claimed once before its bytes are copied, and each resolve writes its own object key, so two
+  concurrent resolutions of one file cannot overwrite or delete each other's stored file.
 
 ## 2026-11-16 to 2026-11-22
 

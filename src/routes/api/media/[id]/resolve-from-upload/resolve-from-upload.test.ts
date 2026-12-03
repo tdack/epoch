@@ -78,11 +78,12 @@ async function finished(actor = owner): Promise<string> {
 describe('POST /api/media/[id]/resolve-from-upload', () => {
 	it('stores the bytes in the file and answers with the change', async () => {
 		const fileId = await unresolved();
-		const response = await call(owner, fileId, { sessionId: await finished() });
+		const sessionId = await finished();
+		const response = await call(owner, fileId, { sessionId });
 		expect(response.status).toBe(201);
 		const body = (await response.json()) as { change: { id: string } | null };
 		expect(body.change).not.toBeNull();
-		expect(bucket.objects.has(`media/${treeId}/${fileId}.png`)).toBe(true);
+		expect(bucket.objects.has(`media/${treeId}/${fileId}-${sessionId}.png`)).toBe(true);
 	});
 
 	it('is closed to a signed-out caller, a public visitor and another user', async () => {

@@ -897,10 +897,11 @@ export class MediaService {
 
 	/**
 	 * Turns a finished `media` upload session into a file: checks the bytes, copies the staged
-	 * object to its final `media/<tree>/<id>.<ext>` key and records the row. R2 has no rename, so
-	 * the copy streams object to object and the staged object is deleted after the row exists; a
-	 * second call then finds nothing staged and is refused, which is what stops one upload from
-	 * becoming two files. Every refusal happens before the copy.
+	 * object to its final `media/<treeId>/<mediaId>.<ext>` key and records the row. R2 has no rename,
+	 * so the copy streams object to object and the staged object is deleted after the row exists.
+	 * Every refusal happens before the copy, and the session is claimed with one conditional update,
+	 * so of two calls on one upload exactly one stores it. A copy or record that fails releases the
+	 * claim, so a transient failure leaves the upload usable.
 	 */
 	async recordFromUpload(
 		input: { sessionId: string; entityId: string; title: string },
@@ -926,14 +927,17 @@ export class MediaService {
 		);
 		const { mimeType, extension } = validateMediaUpload('', header);
 
+		// Last refusal, and the only atomic one: past here two calls would both copy the staged bytes.
+		if (!(await this.uploads.claimForMedia(input.sessionId)))
+			throw new ValidationError('This upload was already used or has expired');
+
 		const mediaId = crypto.randomUUID();
 		const objectKey = `media/${treeId}/${mediaId}.${extension}`;
-		const source = await bucket.get(session.r2Key);
-		if (!source) throw new ValidationError('This upload was already used or has expired');
-		await bucket.put(objectKey, source.body, { httpMetadata: { contentType: mimeType } });
-
 		const title = input.title;
 		try {
+			const source = await bucket.get(session.r2Key);
+			if (!source) throw new ValidationError('This upload was already used or has expired');
+			await bucket.put(objectKey, source.body, { httpMetadata: { contentType: mimeType } });
 			await this.record(treeId, input.entityId, {
 				id: mediaId,
 				objectKey,
@@ -944,8 +948,14 @@ export class MediaService {
 				uploadedBy: context.user.id
 			});
 		} catch (err) {
-			// Otherwise unreachable and still counted against the quota.
+			// Otherwise unreachable and still counted against the quota, and the upload unusable.
 			await bucket.delete(objectKey).catch(() => undefined);
+			await this.uploads.releaseMediaClaim(input.sessionId).catch((releaseErr) =>
+				console.error('Failed to release media upload claim:', {
+					sessionId: input.sessionId,
+					releaseErr
+				})
+			);
 			throw err;
 		}
 		// A failed delete leaves staged bytes the lifecycle rule removes; the file already exists.
@@ -957,9 +967,19 @@ export class MediaService {
 	 * Gives an unresolved file its bytes from a finished `media` upload session (ADR-082's "Add
 	 * file…"). The checks are `recordFromUpload`'s, in the same order: the session is the caller's,
 	 * the bytes are sniffed, the per-file cap and the quota are applied, and every refusal comes before
-	 * the copy. The key is `media/<tree>/<fileId>.<ext>`, fixed by the row, so a retry after an undo
-	 * writes the same object. The row is updated by the logged `resolve_media_file`; if that is refused
-	 * the copy is removed again, so a stale version leaves nothing in the bucket.
+	 * the copy. The session is claimed before the copy, so of two calls on one upload exactly one
+	 * stores it. The key carries the session id as well as the row's,
+	 * `media/<treeId>/<fileId>-<sessionId>.<ext>`, because the row's key alone is shared by every
+	 * session that may fill the same file: two calls would write one object, and the loser's
+	 * cleanup on a refused change would delete the winner's bytes. A session-scoped object is
+	 * written by one caller only, so a stale version's cleanup can only remove its own copy.
+	 * Resolving after an undo is a resolve like any other: it needs a fresh upload session, so it
+	 * writes a *new* session-scoped key rather than replacing the undone one.
+	 * The row is updated by the logged `resolve_media_file`; if that is refused the copy is removed
+	 * and the claim released.
+	 * shortcut: the object the undone resolve wrote is superseded, not deleted, so it lingers as an
+	 * unlinked object in R2 until the unlinked-files cleanup sweeps it, and it counts against the
+	 * tree's media quota until then. Delete it on undo once that path is worth a second R2 call.
 	 */
 	async resolveFromUpload(
 		input: { sessionId: string; fileId: string; expectedVersion?: number },
@@ -990,13 +1010,16 @@ export class MediaService {
 		);
 		const { mimeType, extension } = validateMediaUpload('', header);
 
-		const objectKey = `media/${treeId}/${file.id}.${extension}`;
-		const source = await bucket.get(session.r2Key);
-		if (!source) throw new ValidationError('This upload was already used or has expired');
-		await bucket.put(objectKey, source.body, { httpMetadata: { contentType: mimeType } });
+		// Last refusal, and the only atomic one: past here two calls would both copy the staged bytes.
+		if (!(await this.uploads.claimForMedia(input.sessionId)))
+			throw new ValidationError('This upload was already used or has expired');
 
+		const objectKey = `media/${treeId}/${file.id}-${session.id}.${extension}`;
 		let result: MutationResult;
 		try {
+			const source = await bucket.get(session.r2Key);
+			if (!source) throw new ValidationError('This upload was already used or has expired');
+			await bucket.put(objectKey, source.body, { httpMetadata: { contentType: mimeType } });
 			result = await this.editFile(treeId, context, {
 				kind: 'resolve_media_file',
 				fileId: file.id,
@@ -1005,7 +1028,14 @@ export class MediaService {
 				expectedVersion: input.expectedVersion
 			});
 		} catch (err) {
+			// Only this call's copy: the key names its session, so no other one can be holding it.
 			await bucket.delete(objectKey).catch(() => undefined);
+			await this.uploads.releaseMediaClaim(input.sessionId).catch((releaseErr) =>
+				console.error('Failed to release media upload claim:', {
+					sessionId: input.sessionId,
+					releaseErr
+				})
+			);
 			throw err;
 		}
 		// Derived columns are not in a row image, so they are written outside the logged change. A

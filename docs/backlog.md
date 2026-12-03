@@ -57,6 +57,15 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 - **Union-owned files follow the partnership.** A merged partnership's files move to the survivor.
   Deleting a partnership, or its last partner, detaches its files rather than deleting them. Confirm
   this is the intended rule. (ADR-050)
+- **A resolve after an undo leaves a superseded object behind.** The object key names the upload
+  session (`media/<treeId>/<fileId>-<sessionId>.<ext>`), so a resolve after an undo writes a second
+  object and the one the undo left behind is superseded, not replaced. It counts against the tree's
+  media quota until a manager runs the unlinked-files cleanup. Accepted for now; deleting it on undo
+  would cost a second R2 call on every undo. (ADR-082)
+- **A media upload session left in `consumed` is unusable.** A crash between the claim and the copy
+  leaves the session claimed, and the upload sweep closes only `open` sessions, so the row lingers
+  and the upload cannot be retried. Its staged bytes are removed by the `staging/` lifecycle rule.
+  Accepted for now. (ADR-082)
 
 ### GEDCOM
 

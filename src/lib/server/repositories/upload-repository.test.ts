@@ -103,6 +103,45 @@ describe('UploadRepository', () => {
 	});
 });
 
+describe('UploadRepository.claimForMedia', () => {
+	async function completed(): Promise<string> {
+		const row = session();
+		await repo.insert(row);
+		await repo.closeOpen(row.id, 'complete');
+		return row.id;
+	}
+
+	it('hands one session to exactly one of two racing calls', async () => {
+		const id = await completed();
+		const answers = await Promise.all([repo.claimForMedia(id), repo.claimForMedia(id)]);
+		expect(answers.filter(Boolean)).toHaveLength(1);
+		expect((await repo.find(id))!.status).toBe('consumed');
+	});
+
+	it('refuses an open session', async () => {
+		const row = session();
+		await repo.insert(row);
+		expect(await repo.claimForMedia(row.id)).toBe(false);
+		expect((await repo.find(row.id))!.status).toBe('open');
+	});
+
+	it('returns a claim to complete so the session can be retried', async () => {
+		const id = await completed();
+		expect(await repo.claimForMedia(id)).toBe(true);
+		await repo.releaseMediaClaim(id);
+		expect((await repo.find(id))!.status).toBe('complete');
+		expect(await repo.claimForMedia(id)).toBe(true);
+	});
+
+	it('does not reopen an aborted session', async () => {
+		const row = session();
+		await repo.insert(row);
+		await repo.closeOpen(row.id, 'aborted');
+		await repo.releaseMediaClaim(row.id);
+		expect((await repo.find(row.id))!.status).toBe('aborted');
+	});
+});
+
 describe('UploadRepository.findExpiredOpen', () => {
 	// Earlier than every expiry the rows above use, so their open sessions are not swept here.
 	const SWEEP_AT = new Date('2025-06-01T00:00:00Z');

@@ -92,12 +92,12 @@ async function finished(bytes: number[], actor = owner): Promise<string> {
 const rowOf = (id: string) => t.db.select().from(mediaItems).where(eq(mediaItems.id, id)).get();
 
 describe('MediaService.resolveFromUpload', () => {
-	it('stores the bytes under the file id and fills the row', async () => {
+	it('stores the bytes under a key naming the file and the session', async () => {
 		const fileId = await unresolved();
 		const sessionId = await finished(PNG);
 		const result = await service().resolveFromUpload({ sessionId, fileId }, r2(), owner.context);
 		expect(result.change).not.toBeNull();
-		const key = `media/${treeId}/${fileId}.png`;
+		const key = `media/${treeId}/${fileId}-${sessionId}.png`;
 		expect([...bucket.objects.get(key)!.body]).toEqual(PNG);
 		expect(bucket.objects.get(key)!.contentType).toBe('image/png');
 		expect(await rowOf(fileId)).toMatchObject({
@@ -132,6 +132,53 @@ describe('MediaService.resolveFromUpload', () => {
 		).rejects.toThrow(ConcurrencyConflictError);
 		expect([...bucket.objects.keys()].some((k) => k.startsWith(`media/${treeId}/`))).toBe(false);
 		expect((await rowOf(fileId))?.status).toBe('unresolved');
+	});
+
+	it('lets the same session be retried after a stale-version refusal', async () => {
+		const fileId = await unresolved();
+		const sessionId = await finished(PNG);
+		await expect(
+			service().resolveFromUpload({ sessionId, fileId, expectedVersion: 9 }, r2(), owner.context)
+		).rejects.toThrow(ConcurrencyConflictError);
+		await expect(
+			service().resolveFromUpload({ sessionId, fileId }, r2(), owner.context)
+		).resolves.toBeTruthy();
+		expect((await rowOf(fileId))?.r2ObjectKey).toBe(`media/${treeId}/${fileId}-${sessionId}.png`);
+	});
+
+	it('stores one of two sessions racing for one file, and keeps the stored bytes intact', async () => {
+		const other = [...PNG, ...Array.from({ length: 4 }, () => 0xab)];
+		const fileId = await unresolved();
+		const first = await finished(PNG);
+		const second = await finished(other);
+		const settled = await Promise.allSettled([
+			service().resolveFromUpload({ sessionId: first, fileId }, r2(), owner.context),
+			service().resolveFromUpload({ sessionId: second, fileId }, r2(), owner.context)
+		]);
+		const winners = settled.filter((r) => r.status === 'fulfilled');
+		expect(winners).toHaveLength(1);
+
+		const stored = (await rowOf(fileId))!.r2ObjectKey!;
+		const winningSession = stored.includes(first) ? first : second;
+		expect(stored).toBe(`media/${treeId}/${fileId}-${winningSession}.png`);
+		expect([...bucket.objects.get(stored)!.body]).toEqual(winningSession === first ? PNG : other);
+		// The loser's cleanup left the winner's object alone, and no other copy of the file exists.
+		expect([...bucket.objects.keys()].filter((k) => k.startsWith(`media/${treeId}/`))).toEqual([
+			stored
+		]);
+	});
+
+	it('stores one of two racing calls on one session', async () => {
+		const fileId = await unresolved();
+		const sessionId = await finished(PNG);
+		const input = { sessionId, fileId };
+		const settled = await Promise.allSettled([
+			service().resolveFromUpload(input, r2(), owner.context),
+			service().resolveFromUpload(input, r2(), owner.context)
+		]);
+		expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+		const stored = (await rowOf(fileId))!.r2ObjectKey!;
+		expect([...bucket.objects.get(stored)!.body]).toEqual(PNG);
 	});
 
 	it('refuses a file that already has its bytes', async () => {

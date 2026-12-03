@@ -6,7 +6,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { individuals, mediaItems } from '../db/schema';
+import { individuals, mediaItems, uploadSessions } from '../db/schema';
 import { NotFoundError, PayloadTooLargeError, ValidationError } from '../domain/errors';
 import {
 	addTestMember,
@@ -239,5 +239,57 @@ describe('MediaService.recordFromUpload', () => {
 		await expect(
 			service().recordFromUpload({ sessionId, entityId: personId, title: 't' }, r2(), owner.context)
 		).rejects.toThrow(PayloadTooLargeError);
+	});
+});
+
+const sessionRow = (id: string) =>
+	t.db.select().from(uploadSessions).where(eq(uploadSessions.id, id)).get();
+
+describe('MediaService.recordFromUpload claim', () => {
+	it('consumes the session it stores', async () => {
+		const sessionId = await finished(PNG);
+		await service().recordFromUpload(
+			{ sessionId, entityId: personId, title: 't' },
+			r2(),
+			owner.context
+		);
+		expect((await sessionRow(sessionId))?.status).toBe('consumed');
+	});
+
+	it('turns one upload into one file when two calls race on it', async () => {
+		const sessionId = await finished(PNG);
+		const input = { sessionId, entityId: personId, title: 'Race' };
+		const settled = await Promise.allSettled([
+			service().recordFromUpload(input, r2(), owner.context),
+			service().recordFromUpload(input, r2(), owner.context)
+		]);
+		const stored = settled.filter((r) => r.status === 'fulfilled');
+		expect(stored).toHaveLength(1);
+		// The loser's cleanup removed nothing of the winner's: one object, holding the bytes.
+		const keys = [...bucket.objects.keys()].filter((k) => k.startsWith(`media/${treeId}/`));
+		expect(keys).toHaveLength(1);
+		expect([...bucket.objects.get(keys[0])!.body]).toEqual(PNG);
+	});
+
+	it('leaves the session retryable when the copy fails', async () => {
+		const sessionId = await finished(PNG);
+		const put = bucket.put.bind(bucket);
+		let isFirst = true;
+		bucket.put = async (...args: Parameters<typeof put>) => {
+			if (isFirst) {
+				isFirst = false;
+				throw new Error('R2 is unavailable');
+			}
+			return put(...args);
+		};
+		const input = { sessionId, entityId: personId, title: 'Retry' };
+		await expect(service().recordFromUpload(input, r2(), owner.context)).rejects.toThrow(
+			'R2 is unavailable'
+		);
+		expect((await sessionRow(sessionId))?.status).toBe('complete');
+
+		const media = await service().recordFromUpload(input, r2(), owner.context);
+		expect([...bucket.objects.get(media.objectKey)!.body]).toEqual(PNG);
+		expect((await sessionRow(sessionId))?.status).toBe('consumed');
 	});
 });
