@@ -424,7 +424,11 @@ export class GedcomService {
 					importJobId: jobId
 				}
 			);
-			await this.jobs.complete(jobId, JSON.stringify(counts));
+			// Outside the `catch` below: the rows are committed by now, so a failure to record the
+			// counts must not report the import as failed and invite a second replace.
+			await this.jobs.complete(jobId, JSON.stringify(counts)).catch((err: unknown) => {
+				console.error(`Import job ${jobId} committed but could not be marked complete:`, err);
+			});
 			return counts;
 		} catch (err) {
 			// The lock must not outlive a failed import: `runImport` is all or nothing, so nothing of
