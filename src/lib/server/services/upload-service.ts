@@ -4,7 +4,11 @@
  * Nothing here uses the finished object: a later task imports it or turns it into a media file.
  */
 
-import type { R2Bucket, ReadableStream as WorkersReadableStream } from '@cloudflare/workers-types';
+import type {
+	R2Bucket,
+	R2Object,
+	ReadableStream as WorkersReadableStream
+} from '@cloudflare/workers-types';
 import {
 	ConcurrencyConflictError,
 	NotFoundError,
@@ -241,17 +245,27 @@ export class UploadService {
 		if (missing.length > 0)
 			throw new ValidationError('Some parts have not been uploaded', { missingParts: missing });
 
+		let head: R2Object | null = null;
 		try {
 			await this.bucket.resumeMultipartUpload(session.r2Key, session.r2UploadId).complete(parts);
 		} catch {
-			await this.discard(session.id, session.r2Key, session.r2UploadId);
-			// A racing complete may have assembled these same parts a moment earlier; when its close
-			// is what the session now shows, that caller's success is this one's answer too.
+			// Read the state and the object before discarding: a concurrent complete may have
+			// assembled these parts a moment earlier and still hold the session open, so discarding
+			// first would close the winner's session under it and fail both callers.
 			const current = await this.uploads.find(session.id);
 			if (current?.status === 'complete') return completedDto(session);
-			throw new ValidationError('The upload could not be assembled; start it again');
+			if (current?.status !== 'open')
+				throw new ConcurrencyConflictError('This upload was closed by another request');
+			head = await this.bucket.head(session.r2Key);
+			if (!head) {
+				await this.discard(session.id, session.r2Key, session.r2UploadId);
+				// That discard may have lost the close to a complete landing in between.
+				const after = await this.uploads.find(session.id);
+				if (after?.status === 'complete') return completedDto(session);
+				throw new ValidationError('The upload could not be assembled; start it again');
+			}
 		}
-		const head = await this.bucket.head(session.r2Key);
+		head ??= await this.bucket.head(session.r2Key);
 		if (!head || head.size !== session.totalBytes) {
 			// Already assembled, so it can no longer be aborted; the object itself goes — but only
 			// when this call closed the session, since otherwise it is another request's result.

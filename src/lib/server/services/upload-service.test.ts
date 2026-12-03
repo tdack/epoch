@@ -369,6 +369,71 @@ describe('UploadService.complete', () => {
 		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('aborted');
 	});
 
+	it('answers both callers when two completes assemble the same parts', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		const row = (await new UploadRepository(t.db).find(sessionId))!;
+
+		// Hold the first caller inside its post-assembly head: R2 has the object, D1 still says
+		// open. That is the window in which a second caller's assembly fails.
+		const realHead = bucket.head.bind(bucket);
+		let isHeld = false;
+		let releaseHead!: () => void;
+		const headHeld = new Promise<void>((resolve) => (releaseHead = resolve));
+		let onHeld!: () => void;
+		const isInHead = new Promise<void>((resolve) => (onHeld = resolve));
+		bucket.head = async (key: string) => {
+			if (!isHeld) {
+				isHeld = true;
+				onHeld();
+				await headHeld;
+			}
+			return realHead(key);
+		};
+
+		const winner = svc.complete(sessionId, owner.context);
+		await isInHead;
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('open');
+
+		// Its R2 complete throws, so it takes the failure path while the session is still open.
+		const loser = await svc.complete(sessionId, owner.context);
+		releaseHead();
+		expect(await winner).toEqual(loser);
+		expect(loser).toEqual({ sessionId, r2Key: row.r2Key, totalBytes: 10 });
+
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('complete');
+		expect(bucket.objects.has(row.r2Key)).toBe(true);
+	});
+
+	it('refuses when an abort closed the session before the assembly failed', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		const row = (await new UploadRepository(t.db).find(sessionId))!;
+		const realResume = bucket.resumeMultipartUpload.bind(bucket);
+		vi.spyOn(bucket, 'resumeMultipartUpload').mockImplementation((key, uploadId) => {
+			const upload = realResume(key, uploadId);
+			return {
+				...upload,
+				complete: async () => {
+					await new UploadRepository(t.db).closeOpen(sessionId, 'aborted');
+					throw new Error('The specified multipart upload does not exist');
+				}
+			} as unknown as ReturnType<typeof realResume>;
+		});
+		try {
+			await expect(svc.complete(sessionId, owner.context)).rejects.toThrow(
+				ConcurrencyConflictError
+			);
+		} finally {
+			vi.restoreAllMocks();
+		}
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('aborted');
+		// The session was already closed, so this call had no abort of its own to send.
+		expect(bucket.uploads.get(row.r2UploadId)?.state).toBe('open');
+	});
+
 	it('answers the same result when a duplicate complete closed the session first', async () => {
 		const svc = service();
 		const { sessionId } = await svc.create(media(10), owner.context);
