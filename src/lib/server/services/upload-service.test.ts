@@ -163,6 +163,11 @@ describe('UploadService.create', () => {
 		vi.spyOn(UploadRepository.prototype, 'insert').mockRejectedValue(
 			new Error('D1 is unavailable')
 		);
+		// One D1 outage takes `closeOpen` down too. Its failure must not become the thrown error,
+		// and it must not stop the R2 abort.
+		vi.spyOn(UploadRepository.prototype, 'closeOpen').mockRejectedValue(
+			new Error('the cleanup write failed as well')
+		);
 		try {
 			await expect(service().create(media(10), owner.context)).rejects.toThrow('D1 is unavailable');
 			expect([...bucket.uploads.values()].map((upload) => upload.state)).toEqual(['aborted']);

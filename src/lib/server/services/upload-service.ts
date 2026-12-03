@@ -162,8 +162,9 @@ export class UploadService {
 		} catch (err) {
 			// The id never left this call, so no other request can be using this upload: it is
 			// closed and aborted unconditionally, unlike `discard`, and there may be no row at all
-			// when the insert itself was what failed.
-			await this.uploads.closeOpen(sessionId, 'aborted');
+			// when the insert itself was what failed. A D1 outage is the likeliest cause of `err`,
+			// so `closeOpen` is expected to fail too: swallowing that keeps `err` and the abort.
+			await this.uploads.closeOpen(sessionId, 'aborted').catch(() => undefined);
 			await this.bucket
 				.resumeMultipartUpload(r2Key, upload.uploadId)
 				.abort()

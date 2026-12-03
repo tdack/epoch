@@ -69,7 +69,11 @@ export const GET: RequestHandler = async ({ params, locals, platform, request, s
 	if (request.headers.get('if-none-match') === object.httpEtag) {
 		// The body is never read: left uncancelled it holds an R2 response open for a revalidation
 		// that sends no bytes.
-		await object.body?.cancel?.().catch(() => undefined);
+		try {
+			await object.body?.cancel?.();
+		} catch {
+			// The response is already built: a cancel that throws changes nothing to answer with.
+		}
 		return new Response(null, { status: 304, headers });
 	}
 
