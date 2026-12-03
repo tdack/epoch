@@ -39,18 +39,21 @@ function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | null {
 	}
 }
 
-/** A pass value, `<expiry seconds>.<signature>`, good for {@link PUBLIC_PASS_TTL_SECONDS}. */
+/** A pass value, `<expiry seconds>.<nonce>.<signature>`, good for {@link PUBLIC_PASS_TTL_SECONDS}. */
 export async function issuePublicPass(
 	turnstileSecret: string,
 	nowMs = Date.now()
 ): Promise<string> {
 	const expires = String(Math.floor(nowMs / 1000) + PUBLIC_PASS_TTL_SECONDS);
+	// The nonce makes two passes issued in the same second distinct, so a value read off one cookie
+	// is not a value an attacker already has a copy of.
+	const nonce = crypto.randomUUID();
 	const signature = await crypto.subtle.sign(
 		'HMAC',
 		await passKey(turnstileSecret),
-		encoder.encode(expires)
+		encoder.encode(`${expires}.${nonce}`)
 	);
-	return `${expires}.${toBase64Url(signature)}`;
+	return `${expires}.${nonce}.${toBase64Url(signature)}`;
 }
 
 /** Whether `value` is an unexpired pass this install signed. `crypto.subtle.verify` compares in constant time. */
@@ -59,9 +62,10 @@ export async function isPublicPassValid(
 	turnstileSecret: string,
 	nowMs = Date.now()
 ): Promise<boolean> {
-	const match = value ? /^(\d{1,12})\.([\w-]+)$/.exec(value) : null;
+	// Three parts exactly: a two-part pass predates the nonce and its signature does not cover one.
+	const match = value ? /^(\d{1,12})\.([\w-]+)\.([\w-]+)$/.exec(value) : null;
 	if (!match) return false;
-	const [, expires, signature] = match as unknown as [string, string, string];
+	const [, expires, nonce, signature] = match as unknown as [string, string, string, string];
 	if (Number(expires) * 1000 <= nowMs) return false;
 	const bytes = fromBase64Url(signature);
 	if (!bytes) return false;
@@ -69,7 +73,7 @@ export async function isPublicPassValid(
 		'HMAC',
 		await passKey(turnstileSecret),
 		bytes,
-		encoder.encode(expires)
+		encoder.encode(`${expires}.${nonce}`)
 	);
 }
 

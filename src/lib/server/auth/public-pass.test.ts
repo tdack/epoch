@@ -18,11 +18,45 @@ describe('public pass', () => {
 
 	it('refuses a missing, malformed, tampered or foreign pass', async () => {
 		const pass = await issuePublicPass('s', NOW);
-		const [expires, signature] = pass.split('.') as [string, string];
+		const [expires, nonce, signature] = pass.split('.') as [string, string, string];
 		expect(await isPublicPassValid(undefined, 's', NOW)).toBe(false);
 		expect(await isPublicPassValid('nonsense', 's', NOW)).toBe(false);
-		expect(await isPublicPassValid(`${Number(expires) + 9999}.${signature}`, 's', NOW)).toBe(false);
+		expect(
+			await isPublicPassValid(`${Number(expires) + 9999}.${nonce}.${signature}`, 's', NOW)
+		).toBe(false);
 		expect(await isPublicPassValid(pass, 'other', NOW)).toBe(false);
+	});
+
+	it('issues a different pass each time, even in the same second', async () => {
+		const first = await issuePublicPass('s', NOW);
+		const second = await issuePublicPass('s', NOW);
+		expect(first).not.toBe(second);
+		// Different values, and both good: the nonce is the only difference.
+		expect(await isPublicPassValid(second, 's', NOW)).toBe(true);
+	});
+
+	it('refuses a legacy two-part pass, which the signature no longer covers a nonce for', async () => {
+		const [, , signature] = (await issuePublicPass('s', NOW)).split('.') as [
+			string,
+			string,
+			string
+		];
+		const expires = String(Math.floor(NOW / 1000) + PUBLIC_PASS_TTL_SECONDS);
+		expect(await isPublicPassValid(`${expires}.${signature}`, 's', NOW)).toBe(false);
+	});
+
+	it('refuses a pass whose nonce was tampered with or swapped for another pass', async () => {
+		const pass = await issuePublicPass('s', NOW);
+		const other = await issuePublicPass('s', NOW);
+		const [expires, nonce, signature] = pass.split('.') as [string, string, string];
+		const [, otherNonce, otherSignature] = other.split('.') as [string, string, string];
+
+		expect(
+			await isPublicPassValid(`${expires}.${crypto.randomUUID()}.${signature}`, 's', NOW)
+		).toBe(false);
+		// Nonce and signature from different passes: each part is genuine, the pair never was.
+		expect(await isPublicPassValid(`${expires}.${otherNonce}.${signature}`, 's', NOW)).toBe(false);
+		expect(await isPublicPassValid(`${expires}.${nonce}.${otherSignature}`, 's', NOW)).toBe(false);
 	});
 });
 
