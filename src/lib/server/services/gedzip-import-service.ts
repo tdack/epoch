@@ -54,6 +54,7 @@ import {
 	type ImportCounts,
 	type ImportQueueMessage
 } from './gedcom-service';
+import { ImportJobService } from './import-job-service';
 import { requireMemberAction, requireTreeAction } from './tree-access';
 
 /**
@@ -185,9 +186,6 @@ export class GedzipImportService {
 		const session = await this.ownedSession(sessionId, context);
 
 		const naming = input.isNewTree ? await this.newTreeNaming(session.treeId) : {};
-		if (!(await this.uploads.claimForImport(session.id))) {
-			throw new ConcurrencyConflictError('This upload has already been imported');
-		}
 
 		const jobId = crypto.randomUUID();
 		const message: ImportQueueMessage = {
@@ -199,13 +197,22 @@ export class GedzipImportService {
 			isArchive: true,
 			...naming
 		};
+		// The job first: it is the tree's import lock, so a refusal to start leaves the finished
+		// upload untouched and the user can start it again once the other import ends. Claiming
+		// first would spend the upload on a request that never ran.
+		await this.jobs.create({
+			id: jobId,
+			treeId: session.treeId,
+			r2ObjectKey: session.r2Key,
+			createdBy: context.user.id
+		});
+		if (!(await this.uploads.claimForImport(session.id))) {
+			// Another start won the same upload; this request's own row is the only thing to undo, and
+			// the archive is the winner's, so it stays.
+			await this.jobs.fail(jobId, 'The import could not be started.').catch(() => undefined);
+			throw new ConcurrencyConflictError('This upload has already been imported');
+		}
 		try {
-			await this.jobs.create({
-				id: jobId,
-				treeId: session.treeId,
-				r2ObjectKey: session.r2Key,
-				createdBy: context.user.id
-			});
 			await importWorkflow.create({
 				id: jobId,
 				params: message,
@@ -321,8 +328,18 @@ export class GedzipImportService {
 		return { ...dataPreview, media };
 	}
 
-	/** Reads `gedcom.ged` out of the archive and imports it; media rows come out unresolved. */
-	async importDataset(message: ImportQueueMessage): Promise<ImportCounts> {
+	/**
+	 * Reads `gedcom.ged` out of the archive and imports it; media rows come out unresolved. With a
+	 * job id, an import that already wrote answers its counts instead: the archive may be gone, and
+	 * a second replace would wipe whatever changed since.
+	 */
+	async importDataset(message: ImportQueueMessage, jobId?: string): Promise<ImportCounts> {
+		if (jobId) {
+			// Authorised before the counts are read: a revoked requester must not learn them.
+			await this.requireImporter(message);
+			const committed = await new ImportJobService(this.db).datasetResult(jobId);
+			if (committed) return committed;
+		}
 		const { source, directory } = await this.open(message);
 		const entry = directory.entries.find((e) => e.name === 'gedcom.ged');
 		if (!entry) throw new ValidationError('The archive has no gedcom.ged');
@@ -341,7 +358,8 @@ export class GedzipImportService {
 				isTreeNameExplicit: message.isTreeNameExplicit,
 				createdTreeName: message.createdTreeName,
 				createdTreeFileName: message.createdTreeFileName,
-				createdTreeVersion: message.createdTreeVersion
+				createdTreeVersion: message.createdTreeVersion,
+				importJobId: jobId
 			}
 		);
 	}

@@ -86,7 +86,9 @@ export class GedcomImportWorkflow extends WorkflowEntrypoint<
 				if (isArchive) {
 					await assertSchemaCurrent(this.env.DB);
 					try {
-						return await archive.importDataset(message);
+						// The job's own counts say whether this step already wrote, so a retry after the
+						// archive was discarded still answers instead of failing.
+						return await archive.importDataset(message, jobId);
 					} catch (err) {
 						console.error(`Import job ${jobId} failed:`, err);
 						throw asNonRetryable(err);
@@ -94,14 +96,14 @@ export class GedcomImportWorkflow extends WorkflowEntrypoint<
 				}
 				// A re-run of this step after it wrote (a lost response, a restarted instance) must not
 				// import again: the staged text is gone and the job says it finished.
-				const done = await jobs.completedCounts(jobId);
+				const done = (await jobs.datasetResult(jobId)) ?? (await jobs.completedCounts(jobId));
 				if (done) return done;
 
 				const gedcom = new GedcomService(getDb(this.env.DB), { bucket: this.env.MEDIA_BUCKET });
 				await assertSchemaCurrent(this.env.DB);
 				try {
 					// Re-checks the tree and that the requester still holds `tree:import`, before any read.
-					const written = await gedcom.importStagedCounted(message);
+					const written = await gedcom.importStagedCounted(message, jobId);
 					if (!written) throw new NonRetryableError(FAILURE_MESSAGES.missingFile);
 					return written;
 				} catch (err) {

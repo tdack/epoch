@@ -11,6 +11,7 @@ import {
 	citations,
 	events,
 	gedcomPreserved,
+	importJobs,
 	individuals,
 	mediaItems,
 	mediaLinks,
@@ -74,6 +75,13 @@ export interface ImportWrite {
 	mode: ImportMode;
 	/** Whether the tree row exists already: replace mode wipes it, merge mode adds to it. */
 	isExistingTree: boolean;
+	/**
+	 * The job the counts are recorded on, in the same batch as the rows they describe. A retried
+	 * workflow step reads them and stops instead of replacing a tree that already changed.
+	 */
+	importJobId?: string;
+	/** Families the duplicate-family folding merged away; recorded with the counts. */
+	mergedFamiliesCount?: number;
 }
 
 export interface ImportWritten {
@@ -189,7 +197,9 @@ export class GedcomRepository {
 		treeName,
 		parsed: file,
 		mode,
-		isExistingTree
+		isExistingTree,
+		importJobId,
+		mergedFamiliesCount
 	}: ImportWrite): Promise<ImportWritten> {
 		const db = this.db;
 		const batch: ImportBatch = {
@@ -477,6 +487,24 @@ export class GedcomRepository {
 			],
 			batch
 		);
+		if (importJobId) {
+			// Last in the batch and part of it: the marker exists exactly when the rows do, so a step
+			// that retries after a lost response finds the counts instead of importing again.
+			writes.push(
+				db
+					.update(importJobs)
+					.set({
+						datasetResult: JSON.stringify({
+							individualsCount: indValues.length,
+							familiesCount: parsed.families.length,
+							eventsCount: eventValues.length,
+							mergedFamiliesCount: mergedFamiliesCount ?? 0
+						} satisfies ImportWritten & { mergedFamiliesCount: number }),
+						updatedAt: new Date()
+					})
+					.where(eq(importJobs.id, importJobId))
+			);
+		}
 		const [first, ...rest] = writes;
 		if (first) await db.batch([first, ...rest]);
 

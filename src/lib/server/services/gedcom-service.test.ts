@@ -17,6 +17,7 @@ import {
 	type TestDatabase
 } from '../testing/d1';
 import { GedcomService, type ImportFile, type ImportQueueMessage } from './gedcom-service';
+import { ImportJobService } from './import-job-service';
 import { buildExportInstanceId } from '../workflows/export-instance';
 import { GedcomRepository } from '../repositories/gedcom-repository';
 import { MAX_STAGED_BYTES_PER_TREE, STAGED_IMPORT_MAX_AGE_MS } from '../gedcom/limits';
@@ -268,6 +269,69 @@ describe('importFile', () => {
 				actorId: s.owner.userId
 			})
 		).toBe(false);
+	});
+
+	it('refuses a second import while one runs, and writes nothing', async () => {
+		const s = await tree();
+		await new ImportJobService(t.db).create({
+			id: crypto.randomUUID(),
+			treeId: s.treeId,
+			r2ObjectKey: 'inline',
+			createdBy: s.owner.userId,
+			status: 'running'
+		});
+		await expect(
+			new GedcomService(t.db).importFile(fileOf({ treeId: s.treeId }), s.owner.context)
+		).rejects.toMatchObject({ status: 409 });
+		expect(await t.db.select().from(individuals).where(eq(individuals.treeId, s.treeId))).toEqual(
+			[]
+		);
+	});
+
+	it('refuses a queued import while one runs, and removes the file it staged', async () => {
+		const s = await tree();
+		await new ImportJobService(t.db).create({
+			id: crypto.randomUUID(),
+			treeId: s.treeId,
+			r2ObjectKey: 'inline',
+			createdBy: s.owner.userId,
+			status: 'running'
+		});
+		const { objects, bucket } = fakeBucket();
+		const sent: ImportQueueMessage[] = [];
+		const service = new GedcomService(t.db, {
+			bucket,
+			importWorkflow: { create: async ({ params }) => void sent.push(params) }
+		});
+
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 3 * 1024 * 1024 }), s.owner.context)
+		).rejects.toMatchObject({ status: 409 });
+		expect(sent).toHaveLength(0);
+		expect(objects.size).toBe(0);
+	});
+
+	it('takes the tree again once the running import ends', async () => {
+		const s = await tree();
+		const service = new GedcomService(t.db);
+		const jobId = crypto.randomUUID();
+		await new ImportJobService(t.db).create({
+			id: jobId,
+			treeId: s.treeId,
+			r2ObjectKey: 'inline',
+			createdBy: s.owner.userId,
+			status: 'running'
+		});
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId }), s.owner.context)
+		).rejects.toMatchObject({ status: 409 });
+
+		await new ImportJobService(t.db).fail(jobId, 'done');
+
+		expect(await service.importFile(fileOf({ treeId: s.treeId }), s.owner.context)).toMatchObject({
+			status: 'complete',
+			individualsCount: 2
+		});
 	});
 });
 

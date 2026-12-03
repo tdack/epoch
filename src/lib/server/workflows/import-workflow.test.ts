@@ -2,7 +2,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { eq } from 'drizzle-orm';
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { individuals } from '../db/schema';
+import { individuals, importJobs } from '../db/schema';
 import { ImportJobService } from '../services/import-job-service';
 import {
 	addTestMember,
@@ -123,6 +123,23 @@ describe('GedcomImportWorkflow', () => {
 		await s.bucket.put(s.key, REPLACEMENT);
 		const again = await s.run();
 		expect(again).toMatchObject({ individualsCount: 2 });
+		expect(await s.people()).toBe(2);
+	});
+
+	it('does not import twice when the dataset step runs again before the job completed', async () => {
+		const s = await setup();
+		const first = await s.run();
+		// What a lost response or a restarted instance leaves: the rows and their marker written, the
+		// job still running with no result of its own.
+		await t.db
+			.update(importJobs)
+			.set({ status: 'running', result: null })
+			.where(eq(importJobs.id, s.jobId));
+		await s.bucket.put(s.key, REPLACEMENT);
+
+		const again = await s.run();
+
+		expect(again).toMatchObject(first);
 		expect(await s.people()).toBe(2);
 	});
 
