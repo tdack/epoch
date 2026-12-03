@@ -4,13 +4,14 @@
  * only place those modules meet D1.
  */
 
-import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import { availableTreeSlug, nextTreePosition } from './tree-repository';
 import {
 	changeLog,
 	citations,
 	events,
 	gedcomPreserved,
+	importJobs,
 	individuals,
 	mediaItems,
 	mediaLinks,
@@ -31,6 +32,7 @@ import {
 	type DbClient
 } from '../db';
 import { dateColumnsFor, type EventDateColumns } from '../domain/date-columns';
+import { ConcurrencyConflictError } from '../domain/errors';
 import type { ExportRows } from '../gedcom/export-payload';
 import {
 	eventContentKey,
@@ -74,6 +76,13 @@ export interface ImportWrite {
 	mode: ImportMode;
 	/** Whether the tree row exists already: replace mode wipes it, merge mode adds to it. */
 	isExistingTree: boolean;
+	/**
+	 * The job the counts are recorded on, in the same batch as the rows they describe. A retried
+	 * workflow step reads them and stops instead of replacing a tree that already changed.
+	 */
+	importJobId?: string;
+	/** Families the duplicate-family folding merged away; recorded with the counts. */
+	mergedFamiliesCount?: number;
 }
 
 export interface ImportWritten {
@@ -81,6 +90,12 @@ export interface ImportWritten {
 	familiesCount: number;
 	eventsCount: number;
 }
+
+/** The abort `failIf` provokes, matched exactly as `ChangeStore` matches its own guards. */
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
+
+const IMPORT_SUPERSEDED =
+	'Another import took this tree over while this one ran. Import the file again.';
 
 type EventValues = typeof events.$inferInsert & {
 	dateQualifier: EventDateColumns['dateQualifier'];
@@ -177,6 +192,22 @@ export class GedcomRepository {
 	}
 
 	/**
+	 * A statement that inserts NULL into a NOT NULL column when `condition` holds, aborting the whole
+	 * batch: D1 offers no other way to make a check part of the transaction. Same shape as
+	 * `ChangeStore.failIf`, and the same error to match.
+	 */
+	private failIf(condition: SQL) {
+		const nulls = sql.join(
+			Object.keys(getTableColumns(changeLog)).map(() => sql`null`),
+			sql`, `
+		);
+		// Drizzle's typed insert-select cannot take a raw `select ... where <condition>` guard.
+		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
+			sql`select ${nulls} where ${condition}`
+		);
+	}
+
+	/**
 	 * Persists parsed GEDCOM data as one D1 batch, so the import is all or nothing: a replace that
 	 * fails cannot leave the tree wiped or half written. Inserts are chunked to D1's bound-parameter
 	 * limit; the batch counts as one query against the per-invocation cap.
@@ -189,7 +220,9 @@ export class GedcomRepository {
 		treeName,
 		parsed: file,
 		mode,
-		isExistingTree
+		isExistingTree,
+		importJobId,
+		mergedFamiliesCount
 	}: ImportWrite): Promise<ImportWritten> {
 		const db = this.db;
 		const batch: ImportBatch = {
@@ -198,6 +231,16 @@ export class GedcomRepository {
 			isNewTree: !isExistingTree
 		};
 		const { writes } = batch;
+		if (importJobId) {
+			// First, so nothing is deleted or inserted by a run whose job another import has taken over:
+			// the constraint failure rolls the whole batch back. Read at write time, not when the import
+			// was planned, so a job that expired while this one parsed cannot still commit its rows.
+			writes.unshift(
+				this.failIf(
+					sql`not exists (select 1 from import_job where id = ${importJobId} and status in ('pending', 'running'))`
+				)
+			);
+		}
 		// The submitter the header names becomes the tree's setting when it has none (ADR-075). Then the
 		// record is not kept, or an export would write it twice; otherwise it stays a root record
 		// unless it says what the setting already says.
@@ -477,8 +520,38 @@ export class GedcomRepository {
 			],
 			batch
 		);
+		if (importJobId) {
+			// Last in the batch and part of it: the marker exists exactly when the rows do, so a step
+			// that retries after a lost response finds the counts instead of importing again.
+			writes.push(
+				db
+					.update(importJobs)
+					.set({
+						datasetResult: JSON.stringify({
+							individualsCount: indValues.length,
+							familiesCount: parsed.families.length,
+							eventsCount: eventValues.length,
+							mergedFamiliesCount: mergedFamiliesCount ?? 0
+						} satisfies ImportWritten & { mergedFamiliesCount: number }),
+						updatedAt: new Date()
+					})
+					// Only a job still running may be marked: one that ended meanwhile keeps its row.
+					.where(
+						and(eq(importJobs.id, importJobId), inArray(importJobs.status, ['pending', 'running']))
+					)
+			);
+		}
 		const [first, ...rest] = writes;
-		if (first) await db.batch([first, ...rest]);
+		if (first) {
+			try {
+				await db.batch([first, ...rest]);
+			} catch (err) {
+				if (importJobId && GUARD_FAILURE.test(`${(err as Error)?.message ?? ''}`)) {
+					throw new ConcurrencyConflictError(IMPORT_SUPERSEDED, { reason: 'IMPORT_RUNNING' });
+				}
+				throw err;
+			}
+		}
 
 		return {
 			individualsCount: indValues.length,

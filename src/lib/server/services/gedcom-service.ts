@@ -104,6 +104,11 @@ export interface RunImportOptions extends ImportOptions {
 	isTreeNameExplicit?: boolean;
 	/** Who imported, for the change log. */
 	actorId?: string;
+	/**
+	 * The job whose `dataset_result` this write records, in the same batch. An import that has
+	 * already written is recognised by it, so a retried step does not run again.
+	 */
+	importJobId?: string;
 }
 
 /** The storage and workflow an import or export may use; a binding that is absent is simply not used. */
@@ -361,6 +366,14 @@ export class GedcomService {
 					r2ObjectKey,
 					createdBy: context.user.id
 				});
+			} catch (err) {
+				// Another import already holds this tree. The staged text is this request's own, so it
+				// goes with the refusal, and the caller can try again once the other import ends. The
+				// tree stays, as it does for any other failure here: an empty tree the caller can see.
+				await bucket.delete(r2ObjectKey).catch(() => undefined);
+				throw err;
+			}
+			try {
 				await importWorkflow.create({
 					id: jobId,
 					params: message,
@@ -376,11 +389,53 @@ export class GedcomService {
 			return { status: 'queued', treeId, jobId };
 		}
 
-		const counts = await this.runImport(treeId, file.text, file.treeName ?? undefined, file.mode, {
-			shouldMergeDuplicateFamilies: file.shouldMergeDuplicateFamilies,
-			...nameOptions
-		});
+		const counts = await this.runLockedImport(treeId, file, context, nameOptions);
 		return { status: 'complete', treeId, ...counts };
+	}
+
+	/**
+	 * A small file imported in the request, holding the tree's import lock for as long as it runs.
+	 * The lock is the same row `importFile` inserts for a queued file, so a sync import and a queued
+	 * one cannot write the tree at once, and the counts land in one batch with the rows.
+	 */
+	private async runLockedImport(
+		treeId: string,
+		file: ImportFile,
+		context: AuthenticatedContext,
+		nameOptions: RunImportOptions
+	): Promise<ImportCounts> {
+		const jobId = crypto.randomUUID();
+		await this.jobs.create({
+			id: jobId,
+			treeId,
+			r2ObjectKey: 'inline',
+			createdBy: context.user.id,
+			status: 'running'
+		});
+		try {
+			const counts = await this.runImport(
+				treeId,
+				file.text,
+				file.treeName ?? undefined,
+				file.mode,
+				{
+					...nameOptions,
+					shouldMergeDuplicateFamilies: file.shouldMergeDuplicateFamilies,
+					importJobId: jobId
+				}
+			);
+			// Outside the `catch` below: the rows are committed by now, so a failure to record the
+			// counts must not report the import as failed and invite a second replace.
+			await this.jobs.complete(jobId, JSON.stringify(counts)).catch((err: unknown) => {
+				console.error(`Import job ${jobId} committed but could not be marked complete:`, err);
+			});
+			return counts;
+		} catch (err) {
+			// The lock must not outlive a failed import: `runImport` is all or nothing, so nothing of
+			// this run was written and the tree is free to take another.
+			await this.jobs.fail(jobId, 'The import failed.').catch(() => undefined);
+			throw err;
+		}
 	}
 
 	/**
@@ -411,7 +466,15 @@ export class GedcomService {
 				`GEDCOM import ${treeId}: ${parsed.unresolved.absent} pointer(s) to records the file does not have were kept as lines`
 			);
 		}
-		const written = await this.repo.writeImport({ treeId, treeName, parsed, mode, isExistingTree });
+		const written = await this.repo.writeImport({
+			treeId,
+			treeName,
+			parsed,
+			mode,
+			isExistingTree,
+			importJobId: options.importJobId,
+			mergedFamiliesCount: folded.mergedCount
+		});
 		await this.renameCreatedTree(treeId, parsed, options);
 		return { ...written, mergedFamiliesCount: folded.mergedCount };
 	}
@@ -458,8 +521,14 @@ export class GedcomService {
 		return (await this.importStagedCounted(message)) !== null;
 	}
 
-	/** `importStaged`, answering the counts the import wrote, or null when the object is gone. */
-	async importStagedCounted(message: ImportQueueMessage): Promise<ImportCounts | null> {
+	/**
+	 * `importStaged`, answering the counts the import wrote, or null when the object is gone. `jobId`
+	 * is the job whose row records the counts, so a retried step can tell the write already happened.
+	 */
+	async importStagedCounted(
+		message: ImportQueueMessage,
+		jobId?: string
+	): Promise<ImportCounts | null> {
 		const bucket = this.bindings.bucket;
 		if (!bucket) throw new Error('Storage binding unavailable');
 		// The key comes from the message, and this bucket also holds media and exports: refuse anything
@@ -499,7 +568,8 @@ export class GedcomService {
 				createdTreeFileName: message.createdTreeFileName,
 				createdTreeVersion: message.createdTreeVersion,
 				isTreeNameExplicit: message.isTreeNameExplicit,
-				actorId: message.actorId
+				actorId: message.actorId,
+				importJobId: jobId
 			}
 		);
 		try {

@@ -2,10 +2,12 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { eq } from 'drizzle-orm';
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { individuals, mediaItems } from '../db/schema';
+import { individuals, importJobs, mediaItems } from '../db/schema';
 import { crc32 } from '../gedcom/crc32';
+import { packGedzip } from '../gedcom/gedzip';
 import { FakeMediaBucket } from '../testing/fake-bucket';
 import { ImportJobService } from './import-job-service';
+import { STALE_IMPORT_JOB_MS } from '../repositories/import-job-repository';
 import { MAX_TREE_MEDIA_BYTES } from '../../shared/media';
 import {
 	addTestMember,
@@ -402,5 +404,135 @@ describe.skipIf(!existsSync(archiveUrl))('importing maximal70.gdz', () => {
 		const done = await s.jobs.status(s.jobId, s.owner.context);
 		expect(done.status).toBe('complete');
 		expect(done.progress).toBeUndefined();
+	});
+});
+
+/**
+ * The same paths against an archive built in memory, so they also run where the conformance fixture
+ * cannot be read (inside workerd, its files are not on the test's filesystem).
+ */
+describe('importing an archive built in memory', () => {
+	const FILE = '0 HEAD\n0 @I1@ INN\n0 TRLR';
+
+	async function archiveSetup() {
+		const owner = await createTestUser(t.db);
+		const treeId = await createTestTree(t.db, owner);
+		const bucket = new RangeBucket();
+		const key = `staging/uploads/${treeId}/${crypto.randomUUID()}`;
+		await bucket.put(key, packGedzip('0 HEAD\n0 @I1@ INDI\n1 NAME Ann /Fox/\n0 TRLR'));
+		const jobId = crypto.randomUUID();
+		const jobs = new ImportJobService(t.db);
+		await jobs.create({ id: jobId, treeId, r2ObjectKey: key, createdBy: owner.userId });
+		const message: GedcomImportPayload = {
+			treeId,
+			r2ObjectKey: key,
+			mode: 'replace',
+			actorId: owner.userId,
+			isArchive: true
+		};
+		return {
+			owner,
+			treeId,
+			key,
+			jobId,
+			jobs,
+			bucket,
+			message,
+			service: new GedzipImportService(t.db, {
+				bucket: bucket as unknown as R2Bucket,
+				importWorkflow: { create: async () => {} }
+			})
+		};
+	}
+
+	it('answers the committed counts when the dataset step runs again, without replacing twice', async () => {
+		const s = await archiveSetup();
+		await s.jobs.start(s.jobId);
+		const first = await s.service.importDataset(s.message, s.jobId);
+		const people = () =>
+			t.db.select().from(individuals).where(eq(individuals.treeId, s.treeId)).all();
+		// An edit made after the import, which a second replace would wipe.
+		await t.db.insert(individuals).values({ id: crypto.randomUUID(), treeId: s.treeId });
+		// The archive is gone by then; a retry must still answer from the job.
+		await s.bucket.delete(s.key);
+
+		expect(await s.service.importDataset(s.message, s.jobId)).toEqual(first);
+		expect(await s.jobs.datasetResult(s.jobId)).toEqual(first);
+		expect(await people()).toHaveLength(first.individualsCount + 1);
+	});
+
+	it('answers the committed counts on a retried workflow run, with the archive gone', async () => {
+		const s = await archiveSetup();
+		const env = { DB: t.d1, MEDIA_BUCKET: s.bucket as unknown as R2Bucket } as App.Platform['env'];
+		const run = () =>
+			new GedcomImportWorkflow({} as ExecutionContext, env).run(
+				{ instanceId: s.jobId, payload: s.message } as WorkflowEvent<GedcomImportPayload>,
+				recordingStep([])
+			);
+		const people = () =>
+			t.db.select().from(individuals).where(eq(individuals.treeId, s.treeId)).all();
+
+		const first = await run();
+		// A lost response: the rows and their marker written, the job never marked complete.
+		await t.db
+			.update(importJobs)
+			.set({ status: 'running', result: null })
+			.where(eq(importJobs.id, s.jobId));
+		await s.bucket.put(s.key, packGedzip('0 HEAD\n0 @I9@ INDI\n1 NAME Solo /Fox/\n0 TRLR'));
+
+		expect(await run()).toMatchObject(first);
+		expect(await people()).toHaveLength(first.individualsCount);
+	});
+
+	it('writes nothing when the job was expired before the dataset step ran', async () => {
+		const s = await archiveSetup();
+		await s.jobs.create(
+			{
+				id: crypto.randomUUID(),
+				treeId: s.treeId,
+				r2ObjectKey: 'inline',
+				createdBy: s.owner.userId,
+				status: 'running'
+			},
+			new Date(Date.now() + STALE_IMPORT_JOB_MS + 1000)
+		);
+
+		await expect(s.service.importDataset(s.message, s.jobId)).rejects.toMatchObject({
+			status: 409
+		});
+		expect(
+			await t.db.select().from(individuals).where(eq(individuals.treeId, s.treeId))
+		).toHaveLength(0);
+		expect(await s.jobs.datasetResult(s.jobId)).toBeNull();
+	});
+
+	it('refuses a start on a tree another import holds, without spending the upload', async () => {
+		const s = await archiveSetup();
+		// A second, finished upload on the same, now busy, tree.
+		const uploads = new UploadRepository(t.db);
+		const sessionId = crypto.randomUUID();
+		const key = `staging/uploads/${s.treeId}/${sessionId}`;
+		await s.bucket.put(key, packGedzip(FILE));
+		await uploads.insert({
+			id: sessionId,
+			treeId: s.treeId,
+			purpose: 'gedzip_import',
+			r2Key: key,
+			r2UploadId: 'u',
+			partSizeBytes: 10,
+			totalBytes: 10,
+			createdBy: s.owner.userId,
+			createdAt: new Date(),
+			expiresAt: new Date(Date.now() + 60_000)
+		});
+		await uploads.closeOpen(sessionId, 'complete');
+		const input = { mode: 'replace', shouldMergeDuplicateFamilies: false } as const;
+
+		await expect(s.service.start(sessionId, input, s.owner.context)).rejects.toMatchObject({
+			status: 409
+		});
+		// Untouched, so the user can start it once the other import ends.
+		expect((await uploads.find(sessionId))?.status).toBe('complete');
+		expect(s.bucket.objects.has(key)).toBe(true);
 	});
 });

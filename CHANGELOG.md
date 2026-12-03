@@ -19,6 +19,9 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 - **A race on media upload resolution can no longer delete another's bytes.** An upload session is
   claimed once before its bytes are copied, and each resolve writes its own object key, so two
   concurrent resolutions of one file cannot overwrite or delete each other's stored file.
+- **One import at a time per tree, and a retry cannot import twice.** An archive import that
+  already wrote answers with its committed counts instead of writing again, and a tree refuses a
+  second import with a 409 while another runs.
 
 ## 2026-11-16 to 2026-11-22
 
