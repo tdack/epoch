@@ -279,6 +279,7 @@ describe('handle hook', () => {
 			audBinding?: string;
 			teamDomain?: string;
 			teamDomainBinding?: string;
+			isDevBuild?: boolean;
 		},
 		headers: Record<string, string> = {},
 		origin = 'http://localhost:5173'
@@ -291,6 +292,9 @@ describe('handle hook', () => {
 			CF_ACCESS_AUD: flags.aud ?? 'my-aud',
 			ACCESS_BYPASS_DEV: flags.env ?? ''
 		}));
+		// The build-time gate stands in for Vite's DEV flag: a build bakes `false` here, so no
+		// runtime flag can open the bypass in it.
+		vi.doMock('#lib/server/auth/dev-build.js', () => ({ isDevBuild: flags.isDevBuild ?? true }));
 		vi.doMock('#lib/server/platform.js', () => ({
 			getPlatformBindings: () => ({
 				ACCESS_BYPASS_DEV: flags.binding,
@@ -344,20 +348,36 @@ describe('handle hook', () => {
 	});
 
 	it('ignores the flag in a production build, even on a local host', async () => {
-		// The production bundle has DEV compiled to false, so a runtime binding cannot re-enable the
-		// bypass there. Pins the build-time gate that stands in for it.
+		// A build bakes `__EPOCH_DEV_SERVER__` to false, so a runtime flag cannot re-enable the bypass
+		// there — including a build run with `NODE_ENV=development`, which Vite's DEV flag would
+		// have followed. Pins the build-time gate that stands in for it.
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		vi.stubEnv('DEV', false);
 		try {
-			expect(await run({ env: 'true' })).toBeNull();
-			expect(await run({ binding: 'true' })).toBeNull();
+			expect(await run({ env: 'true', isDevBuild: false })).toBeNull();
+			expect(await run({ binding: 'true', isDevBuild: false })).toBeNull();
 			expect(warn).toHaveBeenCalledWith(
 				expect.stringContaining(
 					'ACCESS_BYPASS_DEV is set but ignored: not a dev build on a local host'
 				)
 			);
 		} finally {
-			vi.unstubAllEnvs();
+			warn.mockRestore();
+		}
+	});
+
+	it('grants nothing in a production build to a spoofed local Host and dev header', async () => {
+		// The two things a client controls: the Host it asks for, and the `x-dev-user-*` header. With
+		// the flag set on a deployment they must still buy no identity, or every path outside `/login`
+		// would be open to anyone.
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const spoofed = { host: 'localhost:5173', 'x-dev-user-email': 'attacker@example.com' };
+		try {
+			expect(await run({ binding: 'true', isDevBuild: false }, spoofed)).toBeNull();
+			expect(await run({ env: 'true', isDevBuild: false }, spoofed)).toBeNull();
+			expect(warn).toHaveBeenCalledWith(
+				expect.stringContaining('ACCESS_BYPASS_DEV is set but ignored')
+			);
+		} finally {
 			warn.mockRestore();
 		}
 	});

@@ -10,6 +10,7 @@ import {
 	validateAccessJwt
 } from '#lib/server/auth/access.js';
 import { WorkersInvitationMailer } from '#lib/server/email/workers-invitation-mailer.js';
+import { isDevBuild } from '#lib/server/auth/dev-build.js';
 import { resolveUser } from '#lib/server/auth/resolve-user.js';
 import {
 	notAdmittedOutcome,
@@ -146,11 +147,11 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	// because `validateAccessJwt` refuses a token when the domain is absent.
 	const accessTeamDomain =
 		CF_ACCESS_TEAM_DOMAIN || (bindings as { CF_ACCESS_TEAM_DOMAIN?: string }).CF_ACCESS_TEAM_DOMAIN;
-	// A production build replaces `import.meta.env.DEV` with `false`, so its bundle cannot be switched
-	// on by the flag alone: the binding fallback above is read at runtime and would otherwise be
-	// honoured by any deployed Worker that happens to carry the variable. Vite derives DEV from the
-	// build mode, so a build run with NODE_ENV=development would keep the bypass compiled in.
-	const isDevBuild = import.meta.env.DEV === true;
+	// The build-time gate is `__EPOCH_DEV_SERVER__` (`command === 'serve'`), baked `false` into every
+	// `vite build` and so immune to `NODE_ENV=development` on a build, where Vite's own DEV flag
+	// follows the mode and would leave the bypass compiled in. That matters because the binding
+	// fallback above is read at runtime: without a build-time gate, any deployed Worker that happens
+	// to carry the variable would honour it.
 	const allowDevBypass = isDevBuild && isBypassFlagSet && isLocalHostname(event.url.hostname);
 	if (isBypassFlagSet && !allowDevBypass) {
 		requestLogger.warn('ACCESS_BYPASS_DEV is set but ignored: not a dev build on a local host', {
