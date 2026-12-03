@@ -191,15 +191,17 @@ the workflow and the synchronous imports.
 
 **Locations**
 
-- `src/hooks.server.ts:134-137`
-- `src/hooks.server.ts:149-163`
-- `src/hooks.server.ts:223-240`
+- `vite.config.ts:37-43`
+- `src/app.d.ts:20-21`
+- `src/lib/server/auth/dev-build.ts:1-2`
+- `src/hooks.server.ts:135-140`
+- `src/hooks.server.ts:152-162`
 - `src/lib/server/auth/access.ts:46-57`
-- `src/lib/server/auth/access.ts:247-272`
+- `src/lib/server/auth/access.test.ts:353-386`
 
 **Cause.** `allowDevBypass = isDevBuild && isBypassFlagSet && isLocalHostname(event.url.hostname)`.
 `event.url.hostname` comes from the client-controlled `Host` header, and `isDevBuild`
-(`import.meta.env.DEV`) stays true if the build was made with `NODE_ENV=development`. When the
+(`import.meta.env.DEV`) stayed true if the build was made with `NODE_ENV=development`. When the
 bypass is active, `x-dev-user-*` headers or cookies, or a token with `alg === 'none'` or
 `iss === 'https://test.cloudflareaccess.com'`, grant an identity — and install-owner rights when the
 address matches `install_meta.owner_email` — with no signature.
@@ -208,14 +210,32 @@ address matches `install_meta.owner_email` — with no signature.
 `Host: localhost` and `x-dev-user-email` grants install-owner access.
 
 **Fix.** Gate the bypass on an explicit build-time `define` that cannot be set after the build,
-remove the runtime binding fallback at `hooks.server.ts:135-137`, and add a test that verifies
-`Host`-header spoofing fails against a production build.
+remove the runtime binding fallback, and add a test that verifies `Host`-header spoofing fails
+against a production build.
+
+**Implemented** on `fix/audit-batch-a-auth` (2026-12-03). The gate is now a compile-time constant,
+`__EPOCH_DEV_SERVER__`, defined in `vite.config.ts` as `command === 'serve'`: true for `vite dev`
+and Vitest, false for `vite build`. Vite resolves `command` from the command run, not from
+`NODE_ENV`, so a build made with `NODE_ENV=development` still folds the constant to `false`; the
+built bundle carries `const allowDevBypass = false;` (in
+`.svelte-kit/output/server/entries/hooks.server.js`), and no runtime flag, binding or `Host` header
+can reopen it. `src/lib/server/auth/dev-build.ts` reads the constant and the hook gates on it.
+
+**Deviation from the fix above.** The runtime binding fallback at `hooks.server.ts:135-140` is
+kept: `npm run dev` and the Playwright `test:e2e` run read `ACCESS_BYPASS_DEV` from `.dev.vars`
+through it (Warden control c4), and removing it would break both. It is now inert in every build,
+because the compile-time gate is false there whatever the binding carries.
+
+**Residual.** `vite preview` resolves its config with `command === 'serve'` as well, so the
+constant would be `true` in a preview config. The preview server serves the already-built bundle,
+where the constant is baked `false`, so the bypass stays off today. Anything that rebuilds the
+server under `vite preview` would reopen it; check this item before changing how preview works.
 
 **Checklist**
 
-- [ ] Gate the bypass on an explicit build-time `define`
-- [ ] Remove the runtime binding fallback at `hooks.server.ts:135-137`
-- [ ] Add a test that verifies `Host`-header spoofing fails against a production build
+- [x] Gate the bypass on an explicit build-time `define`
+- [x] Keep the runtime binding fallback at `hooks.server.ts:135-140`, but make it inert outside a dev build
+- [x] Add a test that verifies `Host`-header spoofing fails against a production build
 
 #### 5. `UploadService.complete` can report success for an aborted session — [MEDIUM]
 
@@ -398,33 +418,48 @@ arrays to `inArray` without `chunkIds`.
 
 **Locations**
 
-- `src/lib/server/auth/public-pass.ts:43-54`
+- `src/lib/server/auth/public-pass.ts:42-57`
+- `src/lib/server/auth/public-pass.ts:59-78`
 - `src/routes/verify/+page.server.ts:49-55`
-- `src/hooks.server.ts:280-283`
+- `src/hooks.server.ts:280-286`
 
-**Cause.** `issuePublicPass` signs only the expiry timestamp (`<expires>.<HMAC>`), so every visitor
-who solves the Turnstile challenge in the same second receives an identical token.
+**Cause.** `issuePublicPass` signed only the expiry timestamp (`<expires>.<HMAC>`), so every visitor
+who solved the Turnstile challenge in the same second received an identical token.
 
 **Impact.** One solved challenge can be shared across visitors for 24 hours. The per-IP
 `PUBLIC_READ_RATE_LIMIT` still applies.
 
 **Fix.** Include a random nonce, and optionally bind the pass to `cf-connecting-ip`.
 
+**Implemented** on `fix/audit-batch-a-auth` (2026-12-03). The pass value is now
+`<expires>.<nonce>.<HMAC>`, where the nonce is a `crypto.randomUUID()` and the signature covers
+both the expiry and the nonce. Two visitors who solve the challenge in the same second therefore
+hold different values, and a value read off one visitor's cookie is not a value another visitor
+already has. `isPublicPassValid` accepts only the three-part shape, so a pass issued before this
+change no longer validates: the holder's page load is sent back to `/verify` and their API read is
+refused with a 403, until they solve the challenge again.
+
+**Not done, deliberately.** The pass is not bound to `cf-connecting-ip`. The per-IP
+`PUBLIC_READ_RATE_LIMIT` already caps abuse from one address, and binding the pass to the address
+would break the readers it is meant to serve: everyone behind one NAT or mobile carrier, and a
+local developer whose address changes between requests.
+
 **Checklist**
 
-- [ ] Add a random nonce to the signed value
-- [ ] Decide whether to bind the pass to `cf-connecting-ip`
-- [ ] Keep `isPublicPassValid` accepting the new value shape
+- [x] Add a random nonce to the signed value
+- [x] Decide whether to bind the pass to `cf-connecting-ip` — not bound; see above
+- [x] Keep `isPublicPassValid` accepting the new value shape
 
 #### 13. The admission cache `tokenExpiresAtMs` cap is never passed — [LOW]
 
 **Locations**
 
-- `src/lib/server/auth/resolve-user.ts:28-31, 80-83`
-- `src/hooks.server.ts:194-198`
+- `src/lib/server/auth/resolve-user.ts:27-31, 79-83`
+- `src/lib/server/auth/access.ts:206-215, 265-275, 310-318`
+- `src/hooks.server.ts:197-203`
 
-**Cause.** `hooks.server.ts` omits `tokenExpiresAtMs` when it calls `resolveUser`, so
-`admissionExpiryMs` always uses the 60-second `ADMISSION_CACHE_TTL_MS`.
+**Cause.** `hooks.server.ts` omitted `tokenExpiresAtMs` when it called `resolveUser`, so
+`admissionExpiryMs` always used the 60-second `ADMISSION_CACHE_TTL_MS`.
 
 **Impact.** A code and comment mismatch. The cached admission can outlive an expired token by up to
 60 seconds; tree access is still checked on every request.
@@ -432,10 +467,17 @@ who solves the Turnstile challenge in the same second receives an identical toke
 **Fix.** Pass `payload.exp * 1000` from `validateAccessJwt` through `hooks.server.ts`, or remove the
 unused parameter and update the comment.
 
+**Implemented** on `fix/audit-batch-a-auth` (2026-12-03). `validateAccessJwt` returns the token's
+own expiry as `expiresAtMs` (`payload.exp * 1000`) on both the dev-bypass and the signed path, and
+`hooks.server.ts` passes it to `resolveUser` as `tokenExpiresAtMs`. `admissionExpiryMs` takes the
+earlier of the 60-second TTL and that expiry, so a cached admission never outlives the sign-in it
+was computed under. The dev bypass has no token, so it passes no `tokenExpiresAtMs`; the comment on
+the option now says so.
+
 **Checklist**
 
-- [ ] Pass `payload.exp * 1000` from `validateAccessJwt` through `hooks.server.ts`
-- [ ] Or remove the unused parameter and update the comment in `src/lib/server/auth/resolve-user.ts:28-31`
+- [x] Pass `payload.exp * 1000` from `validateAccessJwt` through `hooks.server.ts`
+- [x] Update the comment in `src/lib/server/auth/resolve-user.ts:27-31`
 
 ## Performance, configuration and residual notes
 

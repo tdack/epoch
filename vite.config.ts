@@ -36,7 +36,7 @@ function buildCommit(): string | null {
 
 export default defineConfig(({ command }) => ({
 	// `command === 'serve'` is `vite dev` and Vitest, never `vite build`: `NODE_ENV=development` on
-	// a build leaves it false, where `import.meta.env.DEV` would follow the mode and open the bypass.
+	// a build leaves it false, where `import.meta.env.DEV` would follow `NODE_ENV` and open the bypass.
 	define: {
 		__EPOCH_COMMIT__: JSON.stringify(buildCommit()),
 		__EPOCH_DEV_SERVER__: JSON.stringify(command === 'serve')

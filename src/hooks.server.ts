@@ -132,6 +132,8 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	// since the unbundled server build keeps runtime env checks and would otherwise open production),
 	// a dev build (below), and a local hostname, because only `/login` sits behind Access: a flag
 	// left set on a deployment would open every other path.
+	// The binding fallback is kept on purpose: `npm run dev` and the Playwright run take the flag
+	// from `.dev.vars` through it, and the build-time gate below makes it inert in a build.
 	const isBypassFlagSet = isDevBypassEnabled(
 		ACCESS_BYPASS_DEV,
 		(bindings as { ACCESS_BYPASS_DEV?: string }).ACCESS_BYPASS_DEV
@@ -149,7 +151,7 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		CF_ACCESS_TEAM_DOMAIN || (bindings as { CF_ACCESS_TEAM_DOMAIN?: string }).CF_ACCESS_TEAM_DOMAIN;
 	// The build-time gate is `__EPOCH_DEV_SERVER__` (`command === 'serve'`), baked `false` into every
 	// `vite build` and so immune to `NODE_ENV=development` on a build, where Vite's own DEV flag
-	// follows the mode and would leave the bypass compiled in. That matters because the binding
+	// follows `NODE_ENV` and would leave the bypass compiled in. That matters because the binding
 	// fallback above is read at runtime: without a build-time gate, any deployed Worker that happens
 	// to carry the variable would honour it.
 	const allowDevBypass = isDevBuild && isBypassFlagSet && isLocalHostname(event.url.hostname);

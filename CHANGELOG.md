@@ -22,6 +22,16 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 - **One import at a time per tree, and a retry cannot import twice.** An archive import that
   already wrote answers with its committed counts instead of writing again, and a tree refuses a
   second import with a 409 while another runs.
+- **The dev bypass cannot be opened by a deployed build (audit Medium #4).** The gate that lets it
+  work is now compiled in rather than taken from the build's mode: it is true only for `vite dev`
+  and the test runner, and false for every build, so a bundle deployed with the flag set ignores
+  it. A build made with `NODE_ENV=development` is no longer the way in.
+- **Each solved public-tree challenge now earns its own pass (audit Low #12).** Two visitors who
+  solve it in the same second no longer hold the same cookie value, so one solved challenge
+  cannot be shared. A pass issued before this change is refused, and its holder solves the
+  challenge again.
+- **A cached sign-in no longer outlives the token behind it (audit Low #13).** The admission cache
+  is capped at the sign-in's own expiry, not only at its own short lifetime.
 
 ## 2026-11-16 to 2026-11-22
 
