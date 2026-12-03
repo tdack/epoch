@@ -12,7 +12,8 @@ export type ImportJobStatus = 'pending' | 'running' | 'complete' | 'failed';
  */
 export const STALE_IMPORT_JOB_MS = 15 * 60 * 1000;
 
-export const ACTIVE_IMPORT_CONFLICT =
+/** What a caller is told when another import holds the tree; the 409 repeats it. */
+const ACTIVE_IMPORT_CONFLICT =
 	'This tree already has an import running. Wait for it to finish, then try again.';
 
 export interface ImportJobRow {

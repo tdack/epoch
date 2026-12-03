@@ -88,7 +88,10 @@ describe('ImportJobRepository', () => {
 			createdBy: s.owner.userId
 		});
 		const stale = await repo.find(s.jobId);
-		expect(stale).toMatchObject({ status: 'failed', error: 'The previous import stopped responding.' });
+		expect(stale).toMatchObject({
+			status: 'failed',
+			error: 'The previous import stopped responding.'
+		});
 	});
 });
 
