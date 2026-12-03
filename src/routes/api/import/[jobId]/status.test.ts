@@ -49,12 +49,15 @@ function statusEvent(jobId: string, actor: TestActor | null): RequestEvent {
 	} as unknown as RequestEvent;
 }
 
+/** A tree with a pending job on it: one active import per tree means each test needs its own. */
 async function newJob(): Promise<string> {
+	const jobTreeId = await createTestTree(t.db, owner);
+	await addTestMember(t.db, jobTreeId, viewer, 'viewer');
 	const jobId = crypto.randomUUID();
 	await new ImportJobService(t.db).create({
 		id: jobId,
-		treeId,
-		r2ObjectKey: `staging/gedcom-${treeId}-1.ged`,
+		treeId: jobTreeId,
+		r2ObjectKey: `staging/gedcom-${jobTreeId}-1.ged`,
 		createdBy: owner.userId
 	});
 	return jobId;
