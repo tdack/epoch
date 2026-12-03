@@ -188,19 +188,22 @@ describe('Cloudflare Access JWT & Authorization', () => {
 	});
 
 	it('validates dev/test bypass token successfully', async () => {
+		const exp = Math.floor(Date.now() / 1000) + 3600;
 		const token = createMockJwt({
 			sub: 'user-456',
 			email: 'alex@example.com',
 			name: 'Alex Smith',
 			iss: 'https://test.cloudflareaccess.com',
 			aud: 'my-aud',
-			exp: Math.floor(Date.now() / 1000) + 3600
+			exp
 		});
 
 		const user = await validateAccessJwt(token, { aud: 'my-aud', allowDevBypass: true });
 		expect(user.accessSub).toBe('user-456');
 		expect(user.email).toBe('alex@example.com');
 		expect(user.name).toBe('Alex Smith');
+		// The caller caps its admission cache at this, so it must be the token's own expiry.
+		expect(user.expiresAtMs).toBe(exp * 1000);
 	});
 
 	it('enforces role hierarchy and permissions', () => {

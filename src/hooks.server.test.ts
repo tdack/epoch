@@ -42,7 +42,13 @@ function run(path: string, cookie?: string) {
 	return { resolve, result: handle({ event, resolve } as unknown as Parameters<typeof handle>[0]) };
 }
 
-const VALIDATED = { accessSub: 's', email: 'a@b.test', name: 'A', id: 'u' } as never;
+const VALIDATED = {
+	accessSub: 's',
+	email: 'a@b.test',
+	name: 'A',
+	id: 'u',
+	expiresAtMs: 1_900_000_000_000
+} as never;
 
 beforeEach(() => {
 	vi.mocked(validateAccessJwt).mockReset();
@@ -72,6 +78,21 @@ describe('handle: Access identity', () => {
 		expect(response.status).toBe(303);
 		expect(response.headers.get('location')).toMatch(/^\/login/);
 		expect(resolveUser).not.toHaveBeenCalled();
+	});
+
+	it("caps the admission cache at the token's own expiry", async () => {
+		// Without this a cached admission can outlive the sign-in that produced it.
+		vi.mocked(validateAccessJwt).mockResolvedValue(VALIDATED);
+		vi.mocked(resolveUser).mockResolvedValue({
+			user: { id: 'u', accessSub: 's', email: 'a@b.test', name: 'A' },
+			notAdmitted: null
+		});
+		await run('/api/trees').result;
+		expect(resolveUser).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			expect.objectContaining({ tokenExpiresAtMs: 1_900_000_000_000 })
+		);
 	});
 });
 

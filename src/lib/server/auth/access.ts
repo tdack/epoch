@@ -205,11 +205,14 @@ async function verifyRsaSignature(
 
 /**
  * Validate Cloudflare Access JWT assertion.
+ *
+ * `expiresAtMs` is the token's own expiry, so a caller that caches what it learns about the person
+ * can cap the entry at the sign-in it came from.
  */
 export async function validateAccessJwt(
 	token: string,
 	config: AccessValidationConfig
-): Promise<UserIdentity> {
+): Promise<UserIdentity & { expiresAtMs: number }> {
 	if (!token || typeof token !== 'string') {
 		throw new UnauthenticatedError('Missing Cloudflare Access token');
 	}
@@ -267,7 +270,8 @@ export async function validateAccessJwt(
 			id: '', // Will be mapped to internal user ID by repository
 			accessSub: payload.sub,
 			email: payload.email,
-			name: payload.name || payload.email.split('@')[0]
+			name: payload.name || payload.email.split('@')[0],
+			expiresAtMs: payload.exp * 1000
 		};
 	}
 
@@ -309,6 +313,7 @@ export async function validateAccessJwt(
 		accessSub: payload.sub,
 		email: payload.email,
 		name: payload.name || payload.email.split('@')[0],
+		expiresAtMs: payload.exp * 1000,
 		...(typeof picture === 'string' && { pictureUrl: picture })
 	};
 }
