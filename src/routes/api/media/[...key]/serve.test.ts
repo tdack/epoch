@@ -215,6 +215,34 @@ describe('media revalidation', () => {
 		expect(response.headers.get('cache-control')).toBe('private, no-cache');
 	});
 
+	it('cancels the R2 body it does not send, and answers 304 even when cancelling fails', async () => {
+		const key = keyFor('photo.png');
+		const realGet = bucket.get;
+		let cancelCount = 0;
+		const withBody = (cancel: () => void) => async (objectKey: string) => {
+			const object = await realGet.call(bucket, objectKey);
+			if (!object) return object;
+			return { ...object, body: new ReadableStream<Uint8Array>({ cancel }) };
+		};
+		try {
+			bucket.get = withBody(() => {
+				cancelCount++;
+			});
+			const cached = await fetchMedia(key, PNG_OBJECT, { ifNoneMatch: '"v1"' });
+			expect(cached.status).toBe(304);
+			expect(cancelCount).toBe(1);
+
+			// R2 failing the cancel must not turn a revalidation into a 500.
+			bucket.get = withBody(() => {
+				throw new Error('the R2 response is gone');
+			});
+			const stillCached = await fetchMedia(key, PNG_OBJECT, { ifNoneMatch: '"v1"' });
+			expect(stillCached.status).toBe(304);
+		} finally {
+			bucket.get = realGet;
+		}
+	});
+
 	it('answers 200 with the body when If-None-Match differs', async () => {
 		const response = await fetchMedia(keyFor('photo.png'), PNG_OBJECT, { ifNoneMatch: '"other"' });
 

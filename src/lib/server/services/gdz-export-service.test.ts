@@ -18,6 +18,7 @@ import {
 import {
 	buildExportInstanceId,
 	exportPartsPrefix,
+	exportSegmentKey,
 	parseExportInstanceId
 } from '../workflows/export-instance';
 import { GdzExportService } from './gdz-export-service';
@@ -224,5 +225,74 @@ describe('GdzExportService', () => {
 		expect(exportKeys().length).toBe(3);
 		await deleteExport(s.bucket as unknown as R2Bucket, parseExportInstanceId(s.instanceId)!);
 		expect(exportKeys()).toEqual([]);
+	});
+});
+
+describe('openSegmentedExport stream handling', () => {
+	/** Replaces `get` so each segment it serves comes back with a stream this test can inspect. */
+	function instrumentSegments(
+		s: Setup,
+		onSegment: (key: string, bytes: Uint8Array) => ReadableStream<Uint8Array>
+	) {
+		const streams = new Map<string, ReadableStream<Uint8Array>>();
+		const realGet = s.bucket.get.bind(s.bucket);
+		s.bucket.get = async (key: string) => {
+			const object = await realGet(key);
+			if (!object || !key.includes('.part-')) return object;
+			const stream = onSegment(key, s.bucket.objects.get(key)!.body);
+			streams.set(key, stream);
+			return { ...object, body: stream };
+		};
+		return streams;
+	}
+
+	it('cancels a segment whose size changed and errors the joined stream', async () => {
+		const s = await setup(2);
+		await runAll(s);
+		const parsed = parseExportInstanceId(s.instanceId)!;
+		const changedKey = exportSegmentKey(s.treeId, s.clientUuid, 1);
+		s.bucket.objects.get(changedKey)!.size += 1;
+		const cancelled: string[] = [];
+		instrumentSegments(s, (key, bytes) =>
+			key === changedKey
+				? new ReadableStream<Uint8Array>({
+						cancel: () => {
+							cancelled.push(key);
+						}
+					})
+				: new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(bytes);
+							controller.close();
+						}
+					})
+		);
+
+		const { body } = await openSegmentedExport(s.bucket as unknown as R2Bucket, parsed);
+		await expect(new Response(body).arrayBuffer()).rejects.toThrow(/missing or changed/);
+		expect(cancelled).toEqual([changedKey]);
+	});
+
+	it('releases every segment reader as the archive is read to the end', async () => {
+		const s = await setup(2);
+		await runAll(s);
+		const parsed = parseExportInstanceId(s.instanceId)!;
+		const streams = instrumentSegments(
+			s,
+			(_key, bytes) =>
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(bytes);
+						controller.close();
+					}
+				})
+		);
+
+		const { body, length } = await openSegmentedExport(s.bucket as unknown as R2Bucket, parsed);
+		const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+
+		expect(bytes.byteLength).toBe(length);
+		expect(streams.size).toBeGreaterThanOrEqual(3);
+		for (const stream of streams.values()) expect(stream.locked).toBe(false);
 	});
 });

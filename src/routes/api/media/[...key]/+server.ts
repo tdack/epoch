@@ -67,6 +67,9 @@ export const GET: RequestHandler = async ({ params, locals, platform, request, s
 
 	// The check above has passed, so an unchanged object answers 304; the ETag is the whole body.
 	if (request.headers.get('if-none-match') === object.httpEtag) {
+		// The body is never read: left uncancelled it holds an R2 response open for a revalidation
+		// that sends no bytes.
+		await object.body?.cancel?.().catch(() => undefined);
 		return new Response(null, { status: 304, headers });
 	}
 

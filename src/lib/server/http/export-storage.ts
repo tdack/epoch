@@ -82,12 +82,20 @@ export async function openSegmentedExport(
 						exportSegmentKey(parsed.treeId, parsed.clientUuid, index)
 					);
 					if (!segment || segment.size !== manifest.lengths[index]) {
+						// A segment opened and then refused still holds its R2 response open.
+						await segment?.body?.cancel?.().catch(() => undefined);
 						return controller.error(new Error('An export segment is missing or changed'));
 					}
 					reader = (segment.body as unknown as ReadableStream<Uint8Array>).getReader();
 				}
 				const { done: isDone, value } = await reader.read();
 				if (isDone) {
+					// The reader's lock would keep the finished segment's stream unreleased.
+					try {
+						reader.releaseLock();
+					} catch {
+						// Already released or errored: nothing left to hand back.
+					}
 					reader = undefined;
 					index++;
 					continue;

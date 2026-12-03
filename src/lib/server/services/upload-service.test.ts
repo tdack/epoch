@@ -160,11 +160,11 @@ describe('UploadService.create', () => {
 	});
 
 	it('aborts the staged upload when its session row cannot be written', async () => {
-		vi.spyOn(UploadRepository.prototype, 'insert').mockRejectedValue(new Error('D1 is unavailable'));
+		vi.spyOn(UploadRepository.prototype, 'insert').mockRejectedValue(
+			new Error('D1 is unavailable')
+		);
 		try {
-			await expect(service().create(media(10), owner.context)).rejects.toThrow(
-				'D1 is unavailable'
-			);
+			await expect(service().create(media(10), owner.context)).rejects.toThrow('D1 is unavailable');
 			expect([...bucket.uploads.values()].map((upload) => upload.state)).toEqual(['aborted']);
 		} finally {
 			vi.restoreAllMocks();
