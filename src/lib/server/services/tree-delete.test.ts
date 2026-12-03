@@ -4,9 +4,24 @@
  */
 
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { eq } from 'drizzle-orm';
+import { eq, is } from 'drizzle-orm';
+import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { events, individuals, mediaItems, parentChild, trees, unions } from '../db/schema';
+import * as schema from '../db/schema';
+import {
+	citations,
+	events,
+	individuals,
+	mediaItems,
+	noteAttachments,
+	notes,
+	parentChild,
+	placeLocations,
+	places,
+	sources,
+	trees,
+	unions
+} from '../db/schema';
 import { UnauthorizedError } from '../domain/errors';
 import { ChangeStore } from '../repositories/change-store';
 import {
@@ -63,6 +78,55 @@ describe('deleting a tree and its stored files', () => {
 
 		expect(await t.db.select().from(trees).where(eq(trees.id, treeId))).toEqual([]);
 		expect(remaining(bucket)).toEqual([...kept].sort());
+	});
+
+	it('removes a tree whose places, sources and notes are linked from other rows', async () => {
+		const bucket = new FakeMediaBucket();
+		const treeId = await createTestTree(t.db, owner);
+		const [personId, placeId, sourceId, noteId] = [
+			crypto.randomUUID(),
+			crypto.randomUUID(),
+			crypto.randomUUID(),
+			crypto.randomUUID()
+		];
+		await t.db.insert(individuals).values({ id: personId, treeId });
+		await t.db.insert(places).values({ id: placeId, treeId, nameKey: 'bristol' });
+		await t.db.insert(placeLocations).values({
+			id: placeId,
+			treeId,
+			status: 'confirmed',
+			source: 'manual'
+		});
+		await t.db.insert(sources).values({ id: sourceId, treeId });
+		await t.db.insert(citations).values({
+			id: crypto.randomUUID(),
+			treeId,
+			subjectKind: 'person',
+			subjectId: personId,
+			sourceId
+		});
+		await t.db.insert(notes).values({ id: noteId, treeId });
+		await t.db.insert(noteAttachments).values({
+			id: crypto.randomUUID(),
+			treeId,
+			subjectKind: 'person',
+			subjectId: personId,
+			noteId
+		});
+
+		await new TreeService(t.db).deleteTree(treeId, owner.context, bucket as unknown as R2Bucket);
+
+		expect(await t.db.select().from(trees).where(eq(trees.id, treeId))).toEqual([]);
+		expect(await t.db.select().from(places).where(eq(places.treeId, treeId))).toEqual([]);
+		expect(
+			await t.db.select().from(placeLocations).where(eq(placeLocations.treeId, treeId))
+		).toEqual([]);
+		expect(await t.db.select().from(sources).where(eq(sources.treeId, treeId))).toEqual([]);
+		expect(await t.db.select().from(citations).where(eq(citations.treeId, treeId))).toEqual([]);
+		expect(await t.db.select().from(notes).where(eq(notes.treeId, treeId))).toEqual([]);
+		expect(
+			await t.db.select().from(noteAttachments).where(eq(noteAttachments.treeId, treeId))
+		).toEqual([]);
 	});
 
 	it('deletes the rows before it lists or deletes any object', async () => {
@@ -175,5 +239,53 @@ describe('counting what deleting a tree would erase', () => {
 			events: rows.events.length,
 			media: rows.mediaItems.length
 		});
+	});
+});
+
+describe('the schema lets a tree be deleted', () => {
+	/**
+	 * Warden control c2. A bare `DELETE FROM trees` must not depend on the order SQLite applies its
+	 * cascades, so every key into a tree-owned table has to cascade, null out, or have its rows
+	 * emptied first by `TreeRepository.delete`. A new `NO ACTION` key fails here rather than in
+	 * production (audit High #1).
+	 */
+	it('gives every key into a tree-owned table a cascade, a null, or a pre-delete', () => {
+		const configs: ReturnType<typeof getTableConfig>[] = [];
+		for (const value of Object.values(schema)) {
+			if (!is(value, SQLiteTable)) continue;
+			configs.push(getTableConfig(value));
+		}
+		// The pre-delete list in `TreeRepository.delete`, in the order it deletes them.
+		const isPreDeleted = new Set(['note_attachments', 'citations', 'place_locations']);
+
+		const treeOwned = new Set(['trees']);
+		for (const config of configs) {
+			const hasKeyToTrees = config.foreignKeys.some(
+				(fk) => getTableConfig(fk.reference().foreignTable).name === 'trees'
+			);
+			if (config.columns.some((column) => column.name === 'tree_id') || hasKeyToTrees)
+				treeOwned.add(config.name);
+		}
+
+		const violations: string[] = [];
+		for (const config of configs) {
+			for (const fk of config.foreignKeys) {
+				const target = getTableConfig(fk.reference().foreignTable).name;
+				if (!treeOwned.has(target)) continue;
+				const isCleared = fk.onDelete === 'cascade' || fk.onDelete === 'set null';
+				if (!isCleared && !isPreDeleted.has(config.name)) {
+					const columns = fk
+						.reference()
+						.columns.map((column) => column.name)
+						.join(', ');
+					violations.push(
+						`${config.name}(${columns}) → ${target} is ${fk.onDelete ?? 'no action'}; ` +
+							'add it to TreeRepository.delete or give the key an action'
+					);
+				}
+			}
+		}
+
+		expect(violations).toEqual([]);
 	});
 });

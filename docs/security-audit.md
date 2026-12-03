@@ -41,27 +41,36 @@ conditional severity says what it becomes when its precondition holds.
 
 **Locations**
 
-- `src/lib/server/repositories/tree-repository.ts:406-408`
+- `src/lib/server/repositories/tree-repository.ts:406-414`
 - `src/lib/server/services/tree-service.ts:318-320`
+- `src/lib/server/services/tree-delete.test.ts:83-130, 245-291`
 - `drizzle/0048_place_locations.sql:14-15`
 - `drizzle/0020_evidence_tables.sql:25`
 - `drizzle/0021_notes_tables.sql:17`
 
-**Cause.** `TreeRepository.delete` runs a bare `DELETE FROM trees`. The cascade reaches `places`,
-`sources` and `notes`, but `place_locations.id`, `citations.source_id` and
-`note_attachments.note_id` use `ON DELETE NO ACTION`.
+**Cause.** `TreeRepository.delete` ran a bare `DELETE FROM trees`. The `tree_id` cascade reaches
+`places`, `sources` and `notes`, but `place_locations.id`, `citations.source_id` and
+`note_attachments.note_id` use `ON DELETE NO ACTION`. Correctness therefore rested on the order
+SQLite applies the cascades, which is not guaranteed.
 
-**Impact.** Deleting a tree with geocoded places, cited sources or shared-note attachments fails
-with `FOREIGN KEY constraint failed` (500).
+**Impact.** A SQLite engine that runs FK checks per statement before the deferred cascade commits
+would fail the delete with `FOREIGN KEY constraint failed` (500).
 
 **Fix.** Batch-delete `note_attachments`, `citations` and `place_locations` scoped by `treeId`
-before deleting `trees`, and add integration fixtures covering all three references.
+before deleting `trees`; add an integration fixture covering all three references; and add a
+schema-introspection test (`getTableConfig`) that fails when any new key into a tree-owned table
+is neither cascading, nulling, nor pre-deleted. The empirical reproduction in workerd D1
+**did not** abort the unpatched delete: SQLite defers `IMMEDIATE` FK checks to the end of the
+statement, after the `tree_id` cascade has emptied the referencing rows. The change is therefore
+defense-in-depth — it removes reliance on cascade ordering rather than papering over an active
+crash — and the c2 schema guard ensures the path cannot regress silently.
 
 **Checklist**
 
-- [ ] Batch-delete `note_attachments`, `citations` and `place_locations` scoped by `treeId` before the `trees` delete
-- [ ] Add integration fixtures covering all three references
-- [ ] Confirm the abort in the fixture before changing the delete path: all three referencing tables also carry `tree_id` → `trees(id) ON DELETE cascade`, so the failure depends on the order SQLite applies the cascades
+- [x] Batch-delete `note_attachments`, `citations` and `place_locations` scoped by `treeId` before the `trees` delete
+- [x] Add integration fixtures covering all three references
+- [x] Empirical confirmation: the unpatched delete did not abort in workerd D1 — SQLite defers FK checks until statement end, after the `tree_id` cascade has cleared the referencing rows, so the original failure is latent, not active, in this engine
+- [x] Add a c2 schema-introspection test (`getTableConfig`) that fails when a new key into a tree-owned table is neither cascading, nulling, nor pre-deleted
 
 #### 2. Racing media resolution can delete committed R2 bytes — [HIGH]
 

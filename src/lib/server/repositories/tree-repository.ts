@@ -1,5 +1,5 @@
 import type { DbClient } from '../db';
-import { trees, treeMemberships } from '../db/schema';
+import { citations, noteAttachments, placeLocations, treeMemberships, trees } from '../db/schema';
 import { eq, and, exists, like, or, sql } from 'drizzle-orm';
 import { ConcurrencyConflictError, NotFoundError, ValidationError } from '../domain/errors';
 import type { TreeRole } from '../../shared/roles';
@@ -404,7 +404,14 @@ export class TreeRepository {
 	}
 
 	async delete(treeId: string): Promise<void> {
-		await this.db.delete(trees).where(eq(trees.id, treeId));
+		// Child links first, in the same batch: their keys into places, sources and notes are NO
+		// ACTION, so a bare `DELETE FROM trees` would rest on the order SQLite applies its cascades.
+		await this.db.batch([
+			this.db.delete(noteAttachments).where(eq(noteAttachments.treeId, treeId)),
+			this.db.delete(citations).where(eq(citations.treeId, treeId)),
+			this.db.delete(placeLocations).where(eq(placeLocations.treeId, treeId)),
+			this.db.delete(trees).where(eq(trees.id, treeId))
+		]);
 	}
 
 	/**
