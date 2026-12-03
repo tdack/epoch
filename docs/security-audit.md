@@ -221,14 +221,14 @@ remove the runtime binding fallback at `hooks.server.ts:135-137`, and add a test
 
 **Locations**
 
-- `src/lib/server/services/upload-service.ts:93-99`
-- `src/lib/server/services/upload-service.ts:162-172`
-- `src/lib/server/services/upload-service.ts:243-252`
-- `src/lib/server/services/upload-service.ts:253-260`
-- `src/lib/server/services/upload-service.ts:261-267`
-- `src/lib/server/services/upload-service.ts:358-369`
+- `src/lib/server/services/upload-service.ts:97-103`
+- `src/lib/server/services/upload-service.ts:166-177`
+- `src/lib/server/services/upload-service.ts:248-267`
+- `src/lib/server/services/upload-service.ts:268-275`
+- `src/lib/server/services/upload-service.ts:276-282`
+- `src/lib/server/services/upload-service.ts:373-384`
 - `src/lib/server/repositories/upload-repository.ts:121-128`
-- `src/lib/server/services/upload-service.test.ts:162-172, 299-317, 352-382, 412-427`
+- `src/lib/server/services/upload-service.test.ts:162-177, 357-370, 372-407, 409-435, 437-452`
 
 **Cause.** `complete` calls `closeOpen(session.id, 'complete')` and ignores its `boolean` return
 value. If a racing `discard`, `sweepExpired` or `abort` moved the session to `aborted`, `complete`
@@ -248,10 +248,19 @@ the caller being the one that made it, so only the request that owns an outcome 
 - **Only the closer cleans up.** `discard` asks `closeOpen(sessionId, 'aborted')` first and aborts
   the R2 multipart upload only when that call made the change. A request that lost the race to an
   `abort`, a `sweepExpired` or a `complete` leaves the winner's outcome alone.
-- **A failed assembly is re-read before it is called a failure.** When R2 refuses to assemble the
-  parts, `complete` discards, then re-reads the session: if it now says `complete`, a racing
-  `complete` assembled the same parts a moment earlier, so that caller's success is this one's
-  answer and the same DTO is returned. Otherwise the upload still fails.
+- **A failed assembly is read before anything is discarded.** When R2 refuses to assemble the
+  parts, `complete` re-reads the session first. If it now says `complete`, a racing `complete`
+  assembled the same parts a moment earlier, so that caller's success is this one's answer and the
+  same DTO is returned. If it says anything other than `open`, another request closed the session
+  and the call is refused with `ConcurrencyConflictError`, which `errorResponse` answers 409.
+- **The object is looked for before the upload is discarded.** A session still `open` after that
+  re-read may already have its object: the racing `complete` assembled it in the window before it
+  closed the session. So `complete` heads the key, and calls `discard` only when no object is
+  there. An object that exists is not aborted, and the call continues to the size check, where it
+  closes the session as `complete` and returns the shared DTO.
+- **A discard can still lose the close.** `complete` re-reads the session after the discard: if it
+  now says `complete`, a completion landed between the head and the discard, so the same DTO is
+  returned. Otherwise the upload still fails.
 - **A size mismatch deletes the object only when this call closed the session.** The object
   cannot be aborted once assembled, so the delete is gated on `closeOpen(session.id, 'aborted')`
   answering `true`. A session another request closed is left alone.
@@ -263,17 +272,21 @@ the caller being the one that made it, so only the request that owns an outcome 
 - **`create` fails closed on its own upload.** A `create` whose row cannot be written closes and
   aborts the multipart upload unconditionally. The session id never left that call, so no other
   request can be using the upload; there may be no row at all when the insert itself was what
-  failed.
+  failed. The close is wrapped in `.catch`, because a D1 outage is the likeliest cause of the
+  failure and takes the cleanup write down with it: swallowing that keeps the original error and
+  still sends the R2 abort.
 
 The audit's fix proposed re-reading the session before `discard` and before each delete. The
-implementation makes the conditional close itself the gate, so the check and the action cannot come
-apart: a request that did not win the close does not clean up at all.
+failure path now does exactly that — it re-reads the session, and heads the key, before it
+discards. The conditional close stays the gate on every cleanup, so the check and the action
+cannot come apart: a request that did not win the close does not delete anything.
 
-**Residual.** A race in which one request assembles the object while another fails the assembly can
-leave the assembled object at `staging/uploads/<treeId>/<sessionId>` under an `aborted` session: the
-object can no longer be aborted, and the losing request does not delete it because the delete
-belongs to the request that closed the session. The `staging/` lifecycle rule removes it after seven
-days ([development.md](./development.md), "Storage cleanup").
+**Residual.** The window between the head and the discard is still open: if a racing `complete`
+assembles the object after the head but before the discard, the discard closes the session as
+`aborted` and the object can no longer be aborted, so it is left at
+`staging/uploads/<treeId>/<sessionId>` under an aborted session and both callers fail. The
+`staging/` lifecycle rule removes the object after seven days
+([development.md](./development.md), "Storage cleanup").
 
 **Checklist**
 
@@ -389,8 +402,8 @@ and the source and repository links, plus insert-side target checks.
 
 **Locations**
 
-- `src/routes/api/media/[...key]/+server.ts:69-73`
-- `src/lib/server/http/export-storage.ts:84-101`
+- `src/routes/api/media/[...key]/+server.ts:69-78`
+- `src/lib/server/http/export-storage.ts:84-92, 96-102, 110-118`
 - `src/routes/api/media/[...key]/serve.test.ts:218-244`
 - `src/lib/server/services/gdz-export-service.test.ts:231-298`
 
@@ -414,9 +427,14 @@ where the response stops being sent.
   `openSegmentedExport` calls `releaseLock()`, so the reader's lock does not keep the finished
   stream unreleased.
 
-Every one of the three is guarded, so a cleanup that fails cannot turn the response it belongs to
-into an error: a 304 that cannot cancel is still a 304, a segment that cannot cancel still errors
-the joined stream, and a reader that has already been released or has errored is not a failure.
+Every one of the three is wrapped in `try`/`catch`, so a cleanup that fails cannot turn the
+response it belongs to into an error: a 304 that cannot cancel is still a 304, a segment that
+cannot cancel still errors the joined stream, and a reader that has already been released or has
+errored is not a failure. The `catch` covers a thrown error and a rejected promise alike, so a
+`cancel` that throws synchronously is ignored in the same way as one that rejects — which a
+`.catch()` on the returned promise alone could not do. The joined export stream's own `cancel`
+callback is guarded the same way: it runs when a client walks away from the response, and an R2
+cancel that fails there is worth no error on a response nobody is reading.
 
 **Checklist**
 
