@@ -26,7 +26,7 @@ export interface ResolveOptions {
 	correlationId?: string;
 	/**
 	 * When the validated Access token expires, in epoch milliseconds. A cached admission never
-	 * outlives it. Optional: the hook does not pass it yet (see `admissionExpiryMs`).
+	 * outlives it. Absent only on the dev bypass, which has no token.
 	 */
 	tokenExpiresAtMs?: number;
 }

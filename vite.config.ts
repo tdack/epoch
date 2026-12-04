@@ -34,8 +34,13 @@ function buildCommit(): string | null {
 	}
 }
 
-export default defineConfig({
-	define: { __EPOCH_COMMIT__: JSON.stringify(buildCommit()) },
+export default defineConfig(({ command }) => ({
+	// `command === 'serve'` is `vite dev` and Vitest, never `vite build`: `NODE_ENV=development` on
+	// a build leaves it false, where `import.meta.env.DEV` would follow `NODE_ENV` and open the bypass.
+	define: {
+		__EPOCH_COMMIT__: JSON.stringify(buildCommit()),
+		__EPOCH_DEV_SERVER__: JSON.stringify(command === 'serve')
+	},
 	// The WebGL scenes and the poster PDF are imported lazily, so the dev server only finds three.js when a 3D view first
 	// opens; it then re-bundles and reloads the page mid-session, failing that load and losing the
 	// next click (a cold-cache e2e run landed on Ribbons instead of Flat). Bundling them up front
@@ -150,4 +155,4 @@ export default defineConfig({
 			}
 		]
 	}
-});
+}));

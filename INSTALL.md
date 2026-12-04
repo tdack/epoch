@@ -50,9 +50,13 @@ In a deployment, sign-in comes from Cloudflare Access. Locally, `.dev.vars` sets
 in for the install owner. To act as someone else, send the `x-dev-user-sub`, `x-dev-user-email` and
 `x-dev-user-name` headers; that person must be invited to a tree first, as in a real install.
 
-The bypass only applies when the flag is set and the app runs from the dev server (`npm run dev`); a
-built bundle ignores it. **Never set it in a deployed environment.**
-`.dev.vars` is git-ignored.
+The bypass only applies when the flag is set and the app runs from the dev server (`npm run dev`).
+The gate is compiled in: `vite.config.ts` defines `__EPOCH_DEV_SERVER__` as true only when the
+command run was `vite dev` (or Vitest), and false for every `vite build`, so a built bundle ignores
+the flag whatever `NODE_ENV` says. The flag is read from both the build-time env and the Worker
+binding; that fallback is deliberate, because the dev server and the Playwright run take the flag
+from `.dev.vars` through it, and it is inert in a build. **Never set it in a deployed
+environment.** `.dev.vars` is git-ignored.
 
 ## Installing into Cloudflare
 

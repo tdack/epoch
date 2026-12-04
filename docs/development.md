@@ -126,12 +126,17 @@ invitation, which is taken up on that same request. Anyone else is sent to
 `install_meta`, an install has no owner and admits only members and invitees.
 
 The dev bypass (`ACCESS_BYPASS_DEV=true`) is never inferred from `NODE_ENV`, and it is compiled
-out of production builds (`import.meta.env.DEV`, which Vite takes from the build mode, so do not
-build with `NODE_ENV=development`), so it works under `npm run dev` only, not under
-`npm run preview` or a built Worker. Without the flag every
-request without a valid Access token is rejected with 401. While the local database has no
-`install_meta` row, the default developer (`dev-local-user`) stands in for the install owner, so a
-fresh database works without setup. Add an `install_meta` row to try the not-invited page locally.
+out of every build: the gate is the compile-time constant `__EPOCH_DEV_SERVER__`, which `vite.config.ts`
+defines as `command === 'serve'` — true when the config is resolved for `vite dev` and Vitest, false
+for `vite build`. Vite takes `command` from the command run, not from `NODE_ENV`, so building with
+`NODE_ENV=development` does not open the bypass. The bypass therefore works under `npm run dev` only,
+not under `npm run preview` (which serves the build) or a built Worker. The flag itself is read from
+both the build-time env and the Worker binding; the binding fallback is deliberate, because
+`npm run dev` and the Playwright `test:e2e` run take the flag from `.dev.vars` through it, and it is
+inert in a build because the compile-time gate is false there. Without the flag every request
+without a valid Access token is rejected with 401. While the local database has no `install_meta`
+row, the default developer (`dev-local-user`) stands in for the install owner, so a fresh database
+works without setup. Add an `install_meta` row to try the not-invited page locally.
 
 ### Using the Google picture as the avatar (manual Zero Trust step)
 

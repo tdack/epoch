@@ -17,6 +17,9 @@ declare global {
 	/** The short commit this build was made from (`vite.config.ts`); null when it was not known. */
 	const __EPOCH_COMMIT__: string | null;
 
+	/** True only in a `vite dev` / Vitest build, baked `false` into every `vite build` (`vite.config.ts`). */
+	const __EPOCH_DEV_SERVER__: boolean;
+
 	namespace App {
 		interface Locals {
 			/** Set only for someone Epoch admits (ADR-034); null for the signed out and the not admitted alike. */
