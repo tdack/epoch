@@ -41,6 +41,7 @@ import { buildGedcomString } from '../gedcom/serializer';
 import type { GedcomFormat } from '../gedcom/tags';
 import { GedcomRepository } from '../repositories/gedcom-repository';
 import { ImportJobRepository } from '../repositories/import-job-repository';
+import { TreeRepository } from '../repositories/tree-repository';
 import { UserRepository } from '../repositories/user-repository';
 import {
 	parseExportInstanceId,
@@ -330,67 +331,80 @@ export class GedcomService {
 			: {};
 
 		const { bucket, importWorkflow } = this.bindings;
-		if (file.sizeBytes > LARGE_IMPORT_BYTES && importWorkflow && bucket) {
-			// Counts what this tree already has queued, not the new file's exact UTF-8 size: the
-			// dataset length is at most MAX_DATASET_BYTES, so a fresh tree can never trip the cap
-			// after `createTree` has run. The read and the put are not atomic, so two imports racing
-			// at the edge can both pass; the cap is a backlog bound, not a hard guarantee.
-			const stagedBytes = await sumStoredBytes(
-				bucket,
-				stagingPrefix(treeId),
-				({ key, uploaded }) =>
-					isStagingKeyOf(treeId, key) &&
-					(uploaded === undefined || Date.now() - uploaded.getTime() < STAGED_IMPORT_MAX_AGE_MS)
-			);
-			if (stagedBytes + file.text.length > MAX_STAGED_BYTES_PER_TREE) {
-				throw new PayloadTooLargeError(
-					'This tree already has imports queued. Wait for them to finish, then try again.'
+		try {
+			if (file.sizeBytes > LARGE_IMPORT_BYTES && importWorkflow && bucket) {
+				// Counts what this tree already has queued, not the new file's exact UTF-8 size: the
+				// dataset length is at most MAX_DATASET_BYTES, so a fresh tree can never trip the cap
+				// after `createTree` has run. The read and the put are not atomic, so two imports racing
+				// at the edge can both pass; the cap is a backlog bound, not a hard guarantee.
+				const stagedBytes = await sumStoredBytes(
+					bucket,
+					stagingPrefix(treeId),
+					({ key, uploaded }) =>
+						isStagingKeyOf(treeId, key) &&
+						(uploaded === undefined || Date.now() - uploaded.getTime() < STAGED_IMPORT_MAX_AGE_MS)
 				);
-			}
-			const r2ObjectKey = `${stagingPrefix(treeId)}${Date.now()}-${crypto.randomUUID()}.ged`;
-			await bucket.put(r2ObjectKey, file.text);
-			const jobId = crypto.randomUUID();
-			const message: ImportQueueMessage = {
-				treeId,
-				r2ObjectKey,
-				treeName: file.treeName || baseName,
-				mode: file.mode,
-				shouldMergeDuplicateFamilies: file.shouldMergeDuplicateFamilies,
-				actorId: context.user.id,
-				...nameOptions
-			};
-			try {
-				await this.jobs.create({
-					id: jobId,
+				if (stagedBytes + file.text.length > MAX_STAGED_BYTES_PER_TREE) {
+					throw new PayloadTooLargeError(
+						'This tree already has imports queued. Wait for them to finish, then try again.'
+					);
+				}
+				const r2ObjectKey = `${stagingPrefix(treeId)}${Date.now()}-${crypto.randomUUID()}.ged`;
+				await bucket.put(r2ObjectKey, file.text);
+				const jobId = crypto.randomUUID();
+				const message: ImportQueueMessage = {
 					treeId,
 					r2ObjectKey,
-					createdBy: context.user.id
-				});
-			} catch (err) {
-				// Another import already holds this tree. The staged text is this request's own, so it
-				// goes with the refusal, and the caller can try again once the other import ends. The
-				// tree stays, as it does for any other failure here: an empty tree the caller can see.
-				await bucket.delete(r2ObjectKey).catch(() => undefined);
-				throw err;
+					treeName: file.treeName || baseName,
+					mode: file.mode,
+					shouldMergeDuplicateFamilies: file.shouldMergeDuplicateFamilies,
+					actorId: context.user.id,
+					...nameOptions
+				};
+				try {
+					await this.jobs.create({
+						id: jobId,
+						treeId,
+						r2ObjectKey,
+						createdBy: context.user.id
+					});
+				} catch (err) {
+					// Another import already holds this tree. The staged text is this request's own, so it
+					// goes with the refusal.
+					await bucket.delete(r2ObjectKey).catch(() => undefined);
+					throw err;
+				}
+				try {
+					await importWorkflow.create({
+						id: jobId,
+						params: message,
+						retention: IMPORT_INSTANCE_RETENTION
+					});
+				} catch (err) {
+					// Nothing will ever read the staged text, and a pending row with no instance would poll
+					// forever.
+					await bucket.delete(r2ObjectKey).catch(() => undefined);
+					await this.jobs.fail(jobId, 'The import could not be started.').catch(() => undefined);
+					throw err;
+				}
+				return { status: 'queued', treeId, jobId };
 			}
-			try {
-				await importWorkflow.create({
-					id: jobId,
-					params: message,
-					retention: IMPORT_INSTANCE_RETENTION
-				});
-			} catch (err) {
-				// Nothing will ever read the staged text, and a pending row with no instance would poll
-				// forever. A failed cleanup is left to the `staging/` lifecycle rule.
-				await bucket.delete(r2ObjectKey).catch(() => undefined);
-				await this.jobs.fail(jobId, 'The import could not be started.').catch(() => undefined);
-				throw err;
-			}
-			return { status: 'queued', treeId, jobId };
-		}
 
-		const counts = await this.runLockedImport(treeId, file, context, nameOptions);
-		return { status: 'complete', treeId, ...counts };
+			const counts = await this.runLockedImport(treeId, file, context, nameOptions);
+			return { status: 'complete', treeId, ...counts };
+		} catch (err) {
+			// A tree made for this import goes with it: an empty tree the caller did not ask for is
+			// worse than the failure. The cleanup is best-effort, because the failure is what the
+			// caller needs to hear.
+			if (isNewTree) {
+				try {
+					await new TreeRepository(this.db).delete(treeId);
+				} catch (cleanupErr) {
+					console.error('Failed to clean up newly created tree after import failure', cleanupErr);
+				}
+			}
+			throw err;
+		}
 	}
 
 	/**

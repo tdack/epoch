@@ -172,8 +172,21 @@ export class MemberService {
 				expiresAt,
 				now
 			},
-			logEntry(treeId, context, 'invite_member', `Invited someone to join as ${input.role}`)
+			logEntry(treeId, context, 'invite_member', `Invited someone to join as ${input.role}`),
+			grantableRoles(actor)
 		);
+		if (!saved) {
+			// The checks above ran before the write and may be out of date by now. The write is the
+			// decision: it refused, so the offer was not replaced, and re-reading says why.
+			if (await this.members.isMemberEmail(treeId, email)) {
+				throw new ValidationError('That person is already a member; change their role instead');
+			}
+			const current = (await this.members.listInvitations(treeId)).find((i) => i.email === email);
+			if (current && !grantableRoles(actor).includes(current.role)) {
+				throw new UnauthorizedError('Forbidden: you cannot replace this invitation');
+			}
+			throw new ConcurrencyConflictError('This invitation changed; try again');
+		}
 		const wasEmailSent = await this.sendInvitationEmail(treeId, saved, context);
 		return {
 			id: saved.id,

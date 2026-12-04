@@ -24,6 +24,9 @@ export class AssociationRepository {
 	/**
 	 * Person-level kept blocks owned by any of these XREFs or naming one in an association. The
 	 * `ASSO @` term matches `idx_preserved_asso` word for word, so only blocks holding one are read.
+	 *
+	 * Internal query helper: callers must chunk the xrefs themselves, at most 40 per call as
+	 * `keptBlocks` does, because this query binds each xref twice.
 	 */
 	keptBlocksQuery(treeId: string, xrefs: readonly string[]) {
 		return this.db

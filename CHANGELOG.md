@@ -43,6 +43,19 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   it refuses and releases the reader of each one it finishes. A cleanup that fails is ignored, so
   it cannot turn the response it belongs to into an error, and a download the client walks away
   from no longer fails because its own cancellation failed.
+- **A tree cannot lose its last owner.** Leaving Epoch or a tree is now refused when the person is
+  the only owner of a tree, and the check sits inside the write, so two co-owners leaving at the
+  same moment cannot leave a tree ownerless.
+- **An invitation is replaced or taken up only when it still says what it said.** Replacing an offer
+  now needs the right to replace it and no membership for that address, and an offer is redeemed
+  only if its role and expiry still match, so a changed offer is skipped rather than applied from
+  a stale read.
+- **Starting a tree is atomic, and a failed import leaves no tree behind.** The tree and its
+  owner membership are written together, a tree address lost to a race gets another try, and a
+  tree made for an import is removed when that import fails.
+- **Reads that name many ids stay under the database's parameter limit.** The list of trees on
+  the farewell email is read in batches, and the queries that take id lists now say how many
+  they bind.
 
 ## 2026-11-16 to 2026-11-22
 

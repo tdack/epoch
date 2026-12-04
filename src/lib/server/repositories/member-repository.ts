@@ -1,4 +1,5 @@
-import { and, eq, getTableColumns, gt, lt, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, gt, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import type { BatchItem } from 'drizzle-orm/batch';
 import type { DbClient } from '../db';
 import {
 	changeLog,
@@ -10,6 +11,13 @@ import {
 	users
 } from '../db/schema';
 import type { TreeRole } from '../../shared/roles';
+import { ValidationError } from '../domain/errors';
+
+/**
+ * A `failIf` guard aborts its batch by inserting nulls into `change_log`, so the write fails on the
+ * NOT NULL constraint and the batch rolls back. This is how that failure is recognised.
+ */
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
 export interface MemberRow {
 	userId: string;
@@ -293,11 +301,20 @@ export class MemberRepository {
 		return (rows[0] as InvitationRow | undefined) ?? null;
 	}
 
-	/** One pending offer per tree and address: inviting again replaces the role and restarts the clock. */
+	/**
+	 * One pending offer per tree and address. Inviting again replaces the offer and restarts the
+	 * clock, but only when the offer's role is one the actor may replace and the address is not a
+	 * member; otherwise nothing is written and null comes back. An address that is already a member
+	 * is refused by a guard in the same batch, so an offer is never written beside a membership.
+	 *
+	 * @param replaceableRoles The roles whose offer an actor may replace; a stricter offer stands.
+	 */
 	async upsertInvitation(
 		invitation: InvitationRow & { invitedBy: string; now: Date },
-		log: MembershipLogEntry
-	): Promise<InvitationRow> {
+		log: MembershipLogEntry,
+		replaceableRoles: TreeRole[]
+	): Promise<InvitationRow | null> {
+		const membershipExists = sql`exists (select 1 from tree_memberships m join users u on u.id = m.user_id where m.tree_id = ${invitation.treeId} and lower(u.email) = ${invitation.email})`;
 		const upsert = this.db
 			.insert(treeInvitations)
 			.values({
@@ -316,11 +333,27 @@ export class MemberRepository {
 					invitedBy: invitation.invitedBy,
 					expiresAt: invitation.expiresAt,
 					createdAt: invitation.now
-				}
+				},
+				setWhere: and(
+					inArray(treeInvitations.role, replaceableRoles),
+					sql`not exists (select 1 from tree_memberships m join users u on u.id = m.user_id where m.tree_id = ${treeInvitations.treeId} and lower(u.email) = ${treeInvitations.email})`
+				)
 			})
 			.returning();
-		const [rows] = await this.db.batch([upsert, this.logIfChanged(log)]);
-		return rows[0] as InvitationRow;
+		try {
+			const [_, rows] = await this.db.batch([
+				this.failIf(membershipExists),
+				upsert,
+				this.logIfChanged(log)
+			]);
+			return (rows[0] as InvitationRow | undefined) ?? null;
+		} catch (error) {
+			const message = `${(error as Error)?.message ?? ''} ${(error as { cause?: Error })?.cause?.message ?? ''}`;
+			if (GUARD_FAILURE.test(message)) {
+				throw new ValidationError('That person is already a member; change their role instead');
+			}
+			throw error;
+		}
 	}
 
 	async deleteInvitation(
@@ -357,8 +390,9 @@ export class MemberRepository {
 	/**
 	 * Turn the unexpired invitations `pendingFor` returned into memberships, then delete them. Run on
 	 * each authenticated request, so a person invited to a second tree gets it on their next one. A person
-	 * who is already a member keeps the role they have: an invitation never lowers one. Insert first,
-	 * delete after, so a failure between them leaves an invitation that redeems again harmlessly.
+	 * who is already a member keeps the role they have: an invitation never lowers one. An invitation
+	 * is redeemed only if it still says what the snapshot said, so an offer that changed in between is
+	 * skipped rather than applied from a stale read, and it stays pending for the next request.
 	 */
 	async redeem(
 		user: { id: string; name?: string | null },
@@ -366,30 +400,63 @@ export class MemberRepository {
 		now: Date
 	): Promise<JoinedInvitation[]> {
 		const joined: JoinedInvitation[] = [];
+		const nowSeconds = Math.floor(now.getTime() / 1000);
 		for (const invitation of pending) {
-			const [inserted] = await this.db.batch([
-				this.db
-					.insert(treeMemberships)
-					.values({
-						id: crypto.randomUUID(),
-						treeId: invitation.treeId,
-						userId: user.id,
-						role: invitation.role,
-						createdAt: now,
-						updatedAt: now
-					})
-					.onConflictDoNothing()
-					// An empty result is the conflict: the row that did not go in is how "joined" is told.
-					.returning({ id: treeMemberships.id }),
-				// A person who was already a member did not join, so nothing is logged for them.
+			const newMembershipId = crypto.randomUUID();
+			const expiresAtSeconds = Math.floor(invitation.expiresAt.getTime() / 1000);
+			// The membership is written only if the invitation still says what the snapshot said: same
+			// id, same role, same expiry. An offer that changed in between is skipped, not applied from
+			// a stale read. The values below are `tree_memberships`' columns in schema order.
+			const insertSelect = (
+				this.db.insert(treeMemberships) as unknown as {
+					select: (query: unknown) => {
+						onConflictDoNothing: () => {
+							returning: (fields: unknown) => BatchItem<'sqlite'>;
+						};
+					};
+				}
+			)
+				.select(
+					sql`select
+						${newMembershipId},
+						${invitation.treeId},
+						${user.id},
+						${invitation.role},
+						null,
+						0,
+						null,
+						null,
+						0,
+						1,
+						${nowSeconds},
+						${nowSeconds}
+					from tree_invitations
+					where id = ${invitation.id} and role = ${invitation.role} and expires_at = ${expiresAtSeconds}`
+				)
+				.onConflictDoNothing()
+				.returning({ id: treeMemberships.id });
+
+			const [inserted] = (await this.db.batch([
+				insertSelect,
 				this.logIfChanged({
 					treeId: invitation.treeId,
 					actorId: user.id,
 					kind: 'join_tree',
 					summary: `${memberLabel(user)} joined as ${invitation.role}`
 				}),
-				this.db.delete(treeInvitations).where(eq(treeInvitations.id, invitation.id))
-			]);
+				// The offer goes only if it is still the one that was redeemed, so a newer offer for the
+				// same address survives.
+				this.db
+					.delete(treeInvitations)
+					.where(
+						and(
+							eq(treeInvitations.id, invitation.id),
+							eq(treeInvitations.role, invitation.role),
+							eq(treeInvitations.expiresAt, invitation.expiresAt)
+						)
+					)
+			])) as [{ id: string }[], unknown, unknown];
+
 			if (inserted.length > 0) {
 				joined.push({
 					treeId: invitation.treeId,
@@ -427,6 +494,22 @@ export class MemberRepository {
 		// typed insert-select cannot take a raw guard, as in change-store.
 		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
 			sql`select ${row} where changes() > 0`
+		);
+	}
+
+	/**
+	 * Abort the batch when `condition` holds at this point in it. The insert deliberately breaks
+	 * `change_log`'s NOT NULL columns, so the statement fails and the batch is rolled back: a
+	 * condition read in the same transaction as the write it refuses is the only check that cannot
+	 * be overtaken.
+	 */
+	failIf(condition: SQL) {
+		const nulls = sql.join(
+			Object.keys(getTableColumns(changeLog)).map(() => sql`null`),
+			sql`, `
+		);
+		return (this.db.insert(changeLog) as unknown as { select: (query: unknown) => never }).select(
+			sql`select ${nulls} where ${condition}`
 		);
 	}
 }

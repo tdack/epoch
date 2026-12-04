@@ -131,6 +131,8 @@ export class SearchRepository {
 		lensRootId: string | null = null
 	): SQL {
 		// Named, because SQLite picks the tree index when both can serve and then reads the whole tree.
+		// The candidate list is bounded to <=8 entries by `xrefCandidates`, well below D1's
+		// 100-parameter limit, so it is never chunked.
 		return sql`select i.id as id from individuals i indexed by idx_ind_xref where i.tree_id = ${treeId} and i.xref_id in (${sql.join(
 			candidates.map((c) => sql`${c}`),
 			sql`, `

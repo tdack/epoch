@@ -13,6 +13,8 @@ import {
 	ValidationError
 } from '../domain/errors';
 import type { TreeRole } from '../../shared/roles';
+import { grantableRoles } from '../../shared/membership-policy';
+import { MemberRepository } from '../repositories/member-repository';
 import { UserRepository } from '../repositories/user-repository';
 import {
 	addTestMember,
@@ -212,6 +214,64 @@ describe('inviting', () => {
 		await expect(
 			service().revokeInvitation(other.treeId, big.id, other.actors.owner.context)
 		).rejects.toBeInstanceOf(NotFoundError);
+	});
+
+	it('refuses to overwrite an owner-level invitation even if called directly via upsert', async () => {
+		const { treeId, actors } = await tree();
+		const members = new MemberRepository(t.db);
+		const email = 'owner-invite@example.com';
+		await service().invite(treeId, { email, role: 'owner' }, actors.owner.context);
+
+		const result = await members.upsertInvitation(
+			{
+				id: crypto.randomUUID(),
+				treeId,
+				email,
+				role: 'editor',
+				invitedBy: actors.manager.userId,
+				expiresAt: new Date(Date.now() + 86400000),
+				now: new Date()
+			},
+			{
+				treeId,
+				actorId: actors.manager.userId,
+				kind: 'invite_member',
+				summary: 'attempt'
+			},
+			grantableRoles('manager')
+		);
+		expect(result).toBeNull();
+		const existing = (await members.listInvitations(treeId)).find((i) => i.email === email);
+		expect(existing?.role).toBe('owner');
+	});
+
+	it('refuses upsert when the person is already a member', async () => {
+		const { treeId, actors } = await tree();
+		const members = new MemberRepository(t.db);
+		const row = (await service().list(treeId, actors.owner.context)).members.find(
+			(m) => m.role === 'viewer'
+		)!;
+
+		await expect(
+			members.upsertInvitation(
+				{
+					id: crypto.randomUUID(),
+					treeId,
+					email: row.email,
+					role: 'editor',
+					invitedBy: actors.owner.userId,
+					expiresAt: new Date(Date.now() + 86400000),
+					now: new Date()
+				},
+				{
+					treeId,
+					actorId: actors.owner.userId,
+					kind: 'invite_member',
+					summary: 'attempt'
+				},
+				grantableRoles('owner')
+			)
+		).rejects.toBeInstanceOf(ValidationError);
 	});
 });
 
@@ -424,6 +484,74 @@ describe('taking up an invitation', () => {
 			.all<{ detail: string }>();
 		expect(plan.results.map((r) => r.detail).join(' ')).toContain('idx_invitation_email');
 		expect(plan.results.map((r) => r.detail).join(' ')).not.toMatch(/SCAN tree_invitations/);
+	});
+
+	it('skips a stale snapshot cleanly without throwing during an invite/redeem race', async () => {
+		const { treeId, actors } = await tree();
+		const members = new MemberRepository(t.db);
+		const email = 'racer@example.com';
+		await service().invite(treeId, { email, role: 'viewer' }, actors.owner.context);
+		const [staleSnapshot] = await members.pendingFor(email, clockNow);
+		expect(staleSnapshot.role).toBe('viewer');
+
+		// Upgrade invitation to editor (new role and new expiry)
+		clockNow = new Date(NOW.getTime() + 1000);
+		await service().invite(treeId, { email, role: 'editor' }, actors.owner.context);
+
+		// An admitted user tries to redeem the stale snapshot
+		const racerUser = await createTestUser(t.db, 'racer');
+		const staleRedeem = await members.redeem(
+			{ id: racerUser.userId, name: 'Racer' },
+			[staleSnapshot],
+			clockNow
+		);
+		// Stale snapshot skipped cleanly: 0 joined, no throw
+		expect(staleRedeem).toEqual([]);
+
+		// Newer invitation was preserved
+		const remaining = await members.listInvitations(treeId);
+		expect(remaining).toHaveLength(1);
+		expect(remaining[0].role).toBe('editor');
+
+		// Now redeeming with the fresh invitation succeeds
+		const freshPending = await members.pendingFor(email, clockNow);
+		expect(freshPending).toHaveLength(1);
+		expect(freshPending[0].role).toBe('editor');
+		const joined = await members.redeem(
+			{ id: racerUser.userId, name: 'Racer' },
+			freshPending,
+			clockNow
+		);
+		expect(joined).toEqual([{ treeId, role: 'editor', invitedBy: actors.owner.userId }]);
+		expect(await members.listInvitations(treeId)).toHaveLength(0);
+		expect((await new UserRepository(t.db).getMembership(treeId, racerUser.userId))?.role).toBe(
+			'editor'
+		);
+	});
+
+	it('handles concurrent redeems cleanly via Promise.allSettled', async () => {
+		const { treeId, actors } = await tree();
+		const members = new MemberRepository(t.db);
+		const email = 'duo@example.com';
+		await service().invite(treeId, { email, role: 'contributor' }, actors.owner.context);
+		const pending = await members.pendingFor(email, clockNow);
+		const duoUser = await createTestUser(t.db, 'duo');
+
+		const results = await Promise.allSettled([
+			members.redeem({ id: duoUser.userId, name: 'Duo' }, pending, clockNow),
+			members.redeem({ id: duoUser.userId, name: 'Duo' }, pending, clockNow)
+		]);
+
+		expect(results[0].status).toBe('fulfilled');
+		expect(results[1].status).toBe('fulfilled');
+		const allJoined = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+		// Exactly one of the concurrent redeems inserted and reported joined
+		expect(allJoined).toHaveLength(1);
+		expect(allJoined[0]).toMatchObject({ treeId, role: 'contributor' });
+		expect(await members.listInvitations(treeId)).toHaveLength(0);
+		expect((await new UserRepository(t.db).getMembership(treeId, duoUser.userId))?.role).toBe(
+			'contributor'
+		);
 	});
 });
 

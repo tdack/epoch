@@ -6,6 +6,7 @@ import {
 	type TestDatabase
 } from '../testing/d1';
 import { SearchRepository } from './search-repository';
+import { UserRepository } from './user-repository';
 import { visibleAmong } from './visibility';
 
 let t: TestDatabase;
@@ -91,5 +92,53 @@ describe('SearchRepository.factsMatching with several hundred ids', () => {
 
 		expect(hits.map((h) => h.personId).sort()).toEqual([...matching].sort());
 		expect(hits.every((h) => h.type === 'BIRT' && !h.isPartnershipFact)).toBe(true);
+	});
+});
+
+describe('UserRepository treesWithOwners with >90 trees', () => {
+	it('reads trees and owners across chunks without hitting parameter caps', async () => {
+		const member = await createTestUser(t.db, 'chunk-member');
+		const coOwner = await createTestUser(t.db, 'chunk-coowner');
+		const COUNT = 110;
+		const tag = crypto.randomUUID().slice(0, 8);
+
+		const run = (statement: string, ...params: (string | number)[]) =>
+			t.d1
+				.prepare(statement)
+				.bind(...params)
+				.run();
+
+		const count = `with recursive n(i) as (select 0 union all select i + 1 from n where i + 1 < ?1)`;
+		await run(
+			`${count} insert into trees (id, name, position, version) select 'c-tree-' || ?2 || '-' || i, 'Chunk Tree ' || i, i, 1 from n`,
+			COUNT,
+			tag
+		);
+		await run(
+			`${count} insert into tree_memberships (id, tree_id, user_id, role) select 'c-mem1-' || ?2 || '-' || i, 'c-tree-' || ?2 || '-' || i, ?3, 'editor' from n`,
+			COUNT,
+			tag,
+			member.userId
+		);
+		await run(
+			`${count} insert into tree_memberships (id, tree_id, user_id, role) select 'c-mem2-' || ?2 || '-' || i, 'c-tree-' || ?2 || '-' || i, ?3, 'owner' from n`,
+			COUNT,
+			tag,
+			coOwner.userId
+		);
+
+		const result = await new UserRepository(t.db).treesWithOwners(member.userId);
+		expect(result).toHaveLength(COUNT);
+		expect(
+			result.every(
+				(entry) =>
+					entry.owners.length === 1 &&
+					entry.owners[0].name === 'chunk-coowner' &&
+					entry.owners[0].email.includes('chunk-coowner')
+			)
+		).toBe(true);
+
+		const soleOwnerTrees = await new UserRepository(t.db).soleOwnerTrees(coOwner.userId);
+		expect(soleOwnerTrees).toHaveLength(COUNT);
 	});
 });

@@ -1,7 +1,7 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { and, eq } from 'drizzle-orm';
 import { strFromU8, unzipSync } from 'fflate';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { individuals, changeLog, treeMemberships, trees } from '../db/schema';
 import {
 	NotAdmittedError,
@@ -310,6 +310,136 @@ describe('importFile', () => {
 		).rejects.toMatchObject({ status: 409 });
 		expect(sent).toHaveLength(0);
 		expect(objects.size).toBe(0);
+	});
+
+	it('cleans up a newly created tree when queued import setup fails, but leaves an existing tree untouched', async () => {
+		const s = await tree();
+		const { bucket } = fakeBucket();
+		const failingWorkflow = {
+			create: async () => {
+				throw new Error('Workflow service unavailable');
+			}
+		};
+		const service = new GedcomService(t.db, { bucket, importWorkflow: failingWorkflow });
+
+		// 1. Failure for a brand-new tree: should delete the created tree
+		const user = await createTestUser(t.db, 'import-new-tree-owner');
+		await createTestTree(t.db, user, 'owner');
+
+		await expect(
+			service.importFile(
+				fileOf({ treeId: null, treeName: 'Failing New Tree', sizeBytes: 3 * 1024 * 1024 }),
+				user.context
+			)
+		).rejects.toThrow('Workflow service unavailable');
+
+		const foundNew = await t.db.select().from(trees).where(eq(trees.name, 'Failing New Tree'));
+		expect(foundNew).toHaveLength(0);
+
+		// 2. Failure for an existing tree: the existing tree must NOT be deleted
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 3 * 1024 * 1024 }), s.owner.context)
+		).rejects.toThrow('Workflow service unavailable');
+
+		const foundExisting = await t.db.select().from(trees).where(eq(trees.id, s.treeId));
+		expect(foundExisting).toHaveLength(1);
+	});
+
+	it('cleans up a newly created tree when bucket.put throws, but leaves an existing tree untouched', async () => {
+		const s = await tree();
+		const { bucket } = fakeBucket();
+		const failingBucket = {
+			...bucket,
+			put: async () => {
+				throw new Error('R2 put failed');
+			}
+		} as unknown as R2Bucket;
+		const service = new GedcomService(t.db, {
+			bucket: failingBucket,
+			importWorkflow: { create: async () => {} }
+		});
+		const user = await createTestUser(t.db, 'bucket-put-fail-owner');
+		await createTestTree(t.db, user, 'owner');
+
+		await expect(
+			service.importFile(
+				fileOf({ treeId: null, treeName: 'Bucket Fail Tree', sizeBytes: 3 * 1024 * 1024 }),
+				user.context
+			)
+		).rejects.toThrow('R2 put failed');
+
+		expect(await t.db.select().from(trees).where(eq(trees.name, 'Bucket Fail Tree'))).toHaveLength(
+			0
+		);
+
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 3 * 1024 * 1024 }), s.owner.context)
+		).rejects.toThrow('R2 put failed');
+
+		expect(await t.db.select().from(trees).where(eq(trees.id, s.treeId))).toHaveLength(1);
+	});
+
+	it('cleans up a newly created tree when jobs.create throws, but leaves an existing tree untouched', async () => {
+		const s = await tree();
+		const { bucket } = fakeBucket();
+		const service = new GedcomService(t.db, {
+			bucket,
+			importWorkflow: { create: async () => {} }
+		});
+		const user = await createTestUser(t.db, 'jobs-fail-owner');
+		await createTestTree(t.db, user, 'owner');
+
+		const jobsCreateSpy = vi
+			.spyOn((service as unknown as { jobs: ImportJobService }).jobs, 'create')
+			.mockRejectedValueOnce(new Error('Job create failed'))
+			.mockRejectedValueOnce(new Error('Job create failed'));
+
+		await expect(
+			service.importFile(
+				fileOf({ treeId: null, treeName: 'Job Fail Tree', sizeBytes: 3 * 1024 * 1024 }),
+				user.context
+			)
+		).rejects.toThrow('Job create failed');
+
+		expect(await t.db.select().from(trees).where(eq(trees.name, 'Job Fail Tree'))).toHaveLength(0);
+
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 3 * 1024 * 1024 }), s.owner.context)
+		).rejects.toThrow('Job create failed');
+
+		expect(await t.db.select().from(trees).where(eq(trees.id, s.treeId))).toHaveLength(1);
+		jobsCreateSpy.mockRestore();
+	});
+
+	it('cleans up a newly created tree when runLockedImport fails, but leaves an existing tree untouched', async () => {
+		const s = await tree();
+		const service = new GedcomService(t.db);
+		const user = await createTestUser(t.db, 'locked-import-fail-owner');
+		await createTestTree(t.db, user, 'owner');
+
+		// Small file so it runs runLockedImport; mock runImport to throw ValidationError
+		const runImportSpy = vi
+			.spyOn(service, 'runImport')
+			.mockRejectedValueOnce(new ValidationError('Invalid GEDCOM'))
+			.mockRejectedValueOnce(new ValidationError('Invalid GEDCOM'));
+
+		await expect(
+			service.importFile(
+				fileOf({ treeId: null, treeName: 'Locked Fail Tree', sizeBytes: 100 }),
+				user.context
+			)
+		).rejects.toBeInstanceOf(ValidationError);
+
+		expect(await t.db.select().from(trees).where(eq(trees.name, 'Locked Fail Tree'))).toHaveLength(
+			0
+		);
+
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 100 }), s.owner.context)
+		).rejects.toBeInstanceOf(ValidationError);
+
+		expect(await t.db.select().from(trees).where(eq(trees.id, s.treeId))).toHaveLength(1);
+		runImportSpy.mockRestore();
 	});
 
 	it('writes nothing for a job a newer import expired, keeping the tree’s rows', async () => {

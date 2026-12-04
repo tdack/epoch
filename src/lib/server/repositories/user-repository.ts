@@ -10,10 +10,18 @@ import {
 } from '../db/schema';
 import type { AccessIdentity, UserIdentity, TreeMembership } from '../domain/identity';
 import type { TreeRole } from '../../shared/roles';
+import { LeaveBlockedError } from '../domain/errors';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { InstallRepository } from './install-repository';
 import { MemberRepository, memberLabel, type JoinedInvitation } from './member-repository';
+import { chunkIds } from './param-chunks';
+
+/**
+ * A `failIf` guard aborts its batch by inserting nulls into `change_log`, so the write fails on the
+ * NOT NULL constraint and the batch rolls back. This is how that failure is recognised.
+ */
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
 export class UserRepository {
 	constructor(private db: DbClient) {}
@@ -289,20 +297,26 @@ export class UserRepository {
 			.innerJoin(trees, eq(trees.id, treeMemberships.treeId))
 			.where(eq(treeMemberships.userId, userId));
 		if (mine.length === 0) return [];
-		const owners = await this.db
-			.select({ treeId: treeMemberships.treeId, name: users.name, email: users.email })
-			.from(treeMemberships)
-			.innerJoin(users, eq(users.id, treeMemberships.userId))
-			.where(
-				and(
-					inArray(
-						treeMemberships.treeId,
-						mine.map((tree) => tree.id)
-					),
-					eq(treeMemberships.role, 'owner'),
-					ne(treeMemberships.userId, userId)
-				)
-			);
+		const owners: { treeId: string; name: string | null; email: string }[] = [];
+		// Chunked: D1 binds at most 100 parameters per statement, and a person in more than 90 trees
+		// would exceed that in one `inArray`.
+		for (const part of chunkIds(
+			mine.map((tree) => tree.id),
+			90
+		)) {
+			const batch = await this.db
+				.select({ treeId: treeMemberships.treeId, name: users.name, email: users.email })
+				.from(treeMemberships)
+				.innerJoin(users, eq(users.id, treeMemberships.userId))
+				.where(
+					and(
+						inArray(treeMemberships.treeId, part),
+						eq(treeMemberships.role, 'owner'),
+						ne(treeMemberships.userId, userId)
+					)
+				);
+			owners.push(...batch);
+		}
 		return mine.map((tree) => ({
 			name: tree.name,
 			owners: owners
@@ -317,6 +331,9 @@ export class UserRepository {
 	 * cascade from a user delete anyway; they are listed because the row is not deleted. Pending
 	 * invitations go too, or admission would take the person straight back. Tasks they were assigned
 	 * become unassigned, as when a member is removed (ADR-029).
+	 *
+	 * A person who is the only owner of a tree cannot leave: a guard in the batch refuses the whole
+	 * departure, so none of it is half done, and the error names the trees to hand over.
 	 */
 	async leave(
 		user: { id: string; email: string; name?: string | null },
@@ -325,6 +342,10 @@ export class UserRepository {
 	): Promise<void> {
 		const userId = user.id;
 		const members = new MemberRepository(this.db);
+		// The last-owner check is read at write time, inside the batch, not before it: checked before,
+		// two co-owners leaving at once would both pass and leave the tree ownerless.
+		const soleOwnerGuard = sql`exists (select 1 from tree_memberships m where m.user_id = ${userId} and m.role = 'owner'
+			and not exists (select 1 from tree_memberships o where o.tree_id = m.tree_id and o.role = 'owner' and o.user_id <> ${userId}))`;
 		const memberships = await this.db
 			.select({ treeId: treeMemberships.treeId })
 			.from(treeMemberships)
@@ -342,20 +363,36 @@ export class UserRepository {
 				correlationId
 			})
 		]);
-		await this.db.batch([
-			this.db.delete(userSettings).where(eq(userSettings.userId, userId)),
-			...departures,
-			// Catches a membership added after the read above; it is gone too, if unlogged.
-			this.db.delete(treeMemberships).where(eq(treeMemberships.userId, userId)),
-			this.db.delete(personMarks).where(eq(personMarks.userId, userId)),
-			this.db
-				.delete(treeInvitations)
-				.where(eq(treeInvitations.email, user.email.trim().toLowerCase())),
-			this.db
-				.update(researchTasks)
-				.set({ assigneeId: null })
-				.where(eq(researchTasks.assigneeId, userId)),
-			this.db.update(users).set({ avatarKey: null, updatedAt: now }).where(eq(users.id, userId))
-		]);
+		try {
+			await this.db.batch([
+				members.failIf(soleOwnerGuard),
+				this.db.delete(userSettings).where(eq(userSettings.userId, userId)),
+				...departures,
+				// Catches a membership added after the read above; it is gone too, if unlogged.
+				this.db.delete(treeMemberships).where(eq(treeMemberships.userId, userId)),
+				this.db.delete(personMarks).where(eq(personMarks.userId, userId)),
+				this.db
+					.delete(treeInvitations)
+					.where(eq(treeInvitations.email, user.email.trim().toLowerCase())),
+				this.db
+					.update(researchTasks)
+					.set({ assigneeId: null })
+					.where(eq(researchTasks.assigneeId, userId)),
+				this.db.update(users).set({ avatarKey: null, updatedAt: now }).where(eq(users.id, userId))
+			]);
+		} catch (error) {
+			const message = `${(error as Error)?.message ?? ''} ${(error as { cause?: Error })?.cause?.message ?? ''}`;
+			// The guard aborts the batch with a constraint failure, so the refusal is recognised by its
+			// message and reported as the 409 the profile page already handles.
+			if (GUARD_FAILURE.test(message)) {
+				const soleOwnerTrees = await this.soleOwnerTrees(userId);
+				const names = soleOwnerTrees.map((tree) => tree.name).join(', ');
+				throw new LeaveBlockedError(
+					`You are the only owner of ${names || 'a tree'}. Make someone else an owner first.`,
+					{ isInstallOwner: false, soleOwnerTrees }
+				);
+			}
+			throw error;
+		}
 	}
 }
