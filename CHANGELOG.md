@@ -22,6 +22,10 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 - **One import at a time per tree, and a retry cannot import twice.** An archive import that
   already wrote answers with its committed counts instead of writing again, and a tree refuses a
   second import with a 409 while another runs.
+- **A change can no longer leave a fact, a file pointer or a name pointing at nothing.** The
+  change store refuses a delete while another editor has just attached one of those to a record, and
+  refuses a write that names a record that is gone, so the editor who lost the race is told to
+  reload instead.
 
 ## 2026-11-16 to 2026-11-22
 

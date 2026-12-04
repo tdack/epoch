@@ -29,6 +29,14 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   source only when the source is (ADR-028's rule), and a detached file never. A file can attach to
   nothing else, so an event, a note or a repository has no privacy rule of its own for files.
   (ADR-050, ADR-061)
+- **The change store does not guard a sub-tree's root.** `subtree.root_person_id` has no foreign
+  key (ADR-062), and the delete guards the change store now carries for the tables that do have one
+  leave it alone on purpose ([security-audit.md](./security-audit.md) item 9): person delete is a
+  hard delete that an undo reverses with the same id, so a cascade or a `SET NULL` would change the
+  sub-tree outside the logged ops and the undo would not bring it back. Deleting the root of a
+  sub-tree therefore leaves the sub-tree behind, reading as `isRootMissing` — the page says the
+  anchor person was deleted — until an undo restores the person or a manager re-roots or deletes it.
+  Accepted for now. (ADR-062)
 
 ### Abuse controls
 

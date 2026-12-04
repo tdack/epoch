@@ -117,6 +117,12 @@ interface SubjectRef {
 /** Two bound values per record in each of the three tables, under D1's 100 per statement. */
 const DELETED_SUBJECTS_PER_GUARD = 15;
 
+/**
+ * Media entities guard checks individuals, unions, and sources in a single statement.
+ * Each entity id and treeId is bound 3 times (plus ids.length), so max 25 entities = 79 binds (< 100).
+ */
+const MEDIA_ENTITIES_PER_GUARD = 25;
+
 /** Each `TreeRows` key's table. */
 const TREE_ROW_TABLES: Record<keyof TreeRows, SQLiteTable> = {
 	individuals,
@@ -387,10 +393,27 @@ export class ChangeStore {
 
 	/**
 	 * An op's write, with the checks the version guards cannot make because they only see the rows
-	 * the change itself writes. Another editor may, between planning and writing:
+	 * the change itself writes.
+	 *
+	 * The delete guards cover the relations whose foreign key would change the referencing row by
+	 * itself: `ON DELETE CASCADE` deletes it and `ON DELETE SET NULL` blanks its column, both
+	 * outside the logged ops, so the inverse in the change log could not put the row back. Another
+	 * editor may, between planning and writing:
 	 * - attach a name, partnership or parent link to a person this change deletes, which the
 	 *   foreign keys would silently delete with them, past the change log;
+	 * - file a parent link under a partnership this change deletes, which `ON DELETE SET NULL` would
+	 *   blank past the change log;
+	 * - hold a `source_repositories` link to a source or a repository this change deletes, which
+	 *   `ON DELETE CASCADE` would take with it;
 	 * - add the link that, with this one, makes someone their own ancestor.
+	 *
+	 * Each guard runs before the delete it protects, because afterwards the foreign key has acted and
+	 * the referencing row is no longer there to be seen.
+	 *
+	 * `subtree.root_person_id` is deliberately not among them. It has no foreign key (see
+	 * `db/schema/subtrees.ts`), a person's delete is undoable and the undo restores the person under
+	 * the same id, so a sub-tree whose root is gone reads as `isRootMissing` and works again when
+	 * the undo lands. Guarding it would refuse a delete the undo can repair.
 	 */
 	private guardedStatementsFor(op: RowOp, treeId: string) {
 		const statement = this.statementFor(op, treeId);
@@ -500,12 +523,24 @@ export class ChangeStore {
 	}
 
 	/**
-	 * Reference guards for foreign-keyless or loosely linked relations across records.
+	 * Guards for the relations the database does not police. `events.entity_id`,
+	 * `media_links.entity_id`, `media_links.fact_id` and `person_names.union_id` have no foreign key
+	 * at all, and `parent_child.union_id` has one that sets null rather than refusing, so nothing
+	 * stops a write naming a record that is gone, or a delete leaving a row pointing at nothing. Two
+	 * races are closed here:
+	 * - a delete refuses while a fact, a file pointer or a name still names the record, so the delete
+	 *   cannot orphan it;
+	 * - a write refuses when the record it names is missing, or belongs to another tree.
 	 *
-	 * Catches delete and reference races:
-	 * - Deleting a record while another collaborator concurrently attaches events, media links, or names to it.
-	 * - Inserting or repointing references to a record that was deleted or belongs to another tree.
-	 * Runs after all row writes are applied so same-change moves or deletes are settled.
+	 * These run after every write of the change, so the change's own moves and deletes are already
+	 * settled: a row still naming a deleted record is new, and a written row naming a missing
+	 * naming a missing record has lost the race. A row that keeps the reference it already had was
+	 * checked when it was written, so it is not checked again.
+	 *
+	 * The ids are bound in chunks, because D1 allows 100 bound parameters to a statement. The media
+	 * entity check binds each id once for every table the entity could be in, so it chunks smaller.
+	 *
+	 * `subtree.root_person_id` is left unguarded on purpose, as in `guardedStatementsFor`.
 	 */
 	private referenceGuards(ops: RowOp[], treeId: string) {
 		const guards: SQL[] = [];
@@ -530,6 +565,7 @@ export class ChangeStore {
 					ids.map((id) => sql`${id}`),
 					sql`, `
 				);
+				// Each guards.push entry is its own D1 statement via failIf (max 90 binds each, < 100 limit).
 				guards.push(
 					sql`exists (select 1 from events where entity_type = 'INDIVIDUAL' and entity_id in (${idList}))`,
 					sql`exists (select 1 from media_links where entity_id in (${idList}))`
@@ -590,7 +626,7 @@ export class ChangeStore {
 					} else if (entityType === 'FAMILY') {
 						namedUnionIds.add(entityId);
 					} else {
-						// Unknown entityType fails unconditionally
+						// An entity type the guard cannot resolve cannot be checked, so the write fails closed.
 						guards.push(sql`1 = 1`);
 					}
 				}
@@ -688,7 +724,7 @@ export class ChangeStore {
 		}
 
 		if (mediaEntityIds.size > 0) {
-			for (const ids of chunkIds([...mediaEntityIds], 90)) {
+			for (const ids of chunkIds([...mediaEntityIds], MEDIA_ENTITIES_PER_GUARD)) {
 				const idList = sql.join(
 					ids.map((id) => sql`${id}`),
 					sql`, `

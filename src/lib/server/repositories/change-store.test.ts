@@ -1289,7 +1289,7 @@ describe('ChangeStore reference guards', () => {
 				add({ table: 'media_links', id: ml1.id, before: null, after: ml1 })
 			).rejects.toMatchObject(conflict);
 
-			// Now test deleted factId
+			// The link's fact is a row of its own, so a deleted fact is the same race under another name.
 			const p2 = person('p-ins-ml2', 'Penny');
 			const ev = eventRow('ev-ins-ml2', 'INDIVIDUAL', p2.id);
 			await add(
@@ -1347,14 +1347,12 @@ describe('ChangeStore reference guards', () => {
 				{ table: 'repositories', id: r1.id, before: null, after: r1 }
 			);
 
-			// Delete source
 			await add({ table: 'sources', id: s1.id, before: s1, after: null });
 			const sr1 = sourceRepoRow('sr-ins-1', s1.id, r1.id);
 			await expect(
 				add({ table: 'source_repositories', id: sr1.id, before: null, after: sr1 })
 			).rejects.toMatchObject(conflict);
 
-			// Re-create source, delete repo
 			const s2 = sourceRow('s-ins-sr2');
 			await add({ table: 'sources', id: s2.id, before: null, after: s2 });
 			await add({ table: 'repositories', id: r1.id, before: r1, after: null });
@@ -1362,6 +1360,20 @@ describe('ChangeStore reference guards', () => {
 			const sr2 = sourceRepoRow('sr-ins-2', s2.id, r1.id);
 			await expect(
 				add({ table: 'source_repositories', id: sr2.id, before: null, after: sr2 })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to insert an event with an unknown entityType', async () => {
+			await freshTree();
+			const p1 = person('p-unk-ev', 'Peter');
+			await add({ table: 'individuals', id: p1.id, before: null, after: p1 });
+
+			const ev = {
+				...eventRow('ev-unk-1', 'INDIVIDUAL', p1.id),
+				entityType: 'UNKNOWN' as unknown as 'INDIVIDUAL'
+			};
+			await expect(
+				add({ table: 'events', id: ev.id, before: null, after: ev })
 			).rejects.toMatchObject(conflict);
 		});
 	});
@@ -1391,7 +1403,9 @@ describe('ChangeStore reference guards', () => {
 				{ table: 'person_names', id: pn.id, before: null, after: pn }
 			);
 
-			// Delete union while deleting events/media links and relinking parent_child/person_names to null unionId
+			// The partnership's own rows go with it: the fact and the file pointer are deleted, and the
+			// two rows that name the partnership keep their place with the reference cleared, as
+			// `destroyUnion` does.
 			await expect(
 				add(
 					{ table: 'events', id: ev.id, before: ev, after: null },
@@ -1453,14 +1467,176 @@ describe('ChangeStore reference guards', () => {
 			const st = subtreeRow('sub-1', p1.id);
 			await add({ table: 'subtree', id: st.id, before: null, after: st });
 
-			// Deleting p1 should succeed even though subtrees still references root_person_id
+			// The sub-tree keeps the root id: `root_person_id` has no foreign key, so a person's delete
+			// may leave it, and an undo restores the person under the same id.
 			await expect(
 				add({ table: 'individuals', id: p1.id, before: p1, after: null })
 			).resolves.not.toBeNull();
 
-			// Subtree still exists
 			const storedSubtree = await t.db.select().from(subtrees).where(eq(subtrees.id, st.id)).get();
 			expect(storedSubtree?.rootPersonId).toBe(p1.id);
+		});
+	});
+
+	describe('chunk boundary guards (>= 100 entities)', () => {
+		it('linking 105 media_links across 105 distinct entities in one change succeeds under D1 bind limit', async () => {
+			await freshTree();
+			const people = Array.from({ length: 40 }, (_, i) => person(`p-chk-ml-${i}`, `Person${i}`));
+			const unns = Array.from({ length: 35 }, (_, i) => unionRow(`u-chk-ml-${i}`));
+			const srcs = Array.from({ length: 30 }, (_, i) => sourceRow(`s-chk-ml-${i}`));
+			const m1 = mediaItemRow('m-chk-ml');
+
+			await add(
+				...people.map((p) => ({ table: 'individuals' as const, id: p.id, before: null, after: p })),
+				...unns.map((u) => ({ table: 'unions' as const, id: u.id, before: null, after: u })),
+				...srcs.map((s) => ({ table: 'sources' as const, id: s.id, before: null, after: s })),
+				{ table: 'media_items' as const, id: m1.id, before: null, after: m1 }
+			);
+
+			const links: RowOp[] = [
+				...people.map((p, i) => ({
+					table: 'media_links' as const,
+					id: `ml-chk-p-${i}`,
+					before: null,
+					after: mediaLinkRow(`ml-chk-p-${i}`, m1.id, p.id)
+				})),
+				...unns.map((u, i) => ({
+					table: 'media_links' as const,
+					id: `ml-chk-u-${i}`,
+					before: null,
+					after: mediaLinkRow(`ml-chk-u-${i}`, m1.id, u.id)
+				})),
+				...srcs.map((s, i) => ({
+					table: 'media_links' as const,
+					id: `ml-chk-s-${i}`,
+					before: null,
+					after: mediaLinkRow(`ml-chk-s-${i}`, m1.id, s.id)
+				}))
+			];
+
+			await expect(add(...links)).resolves.not.toBeNull();
+		});
+
+		it('deleting 105 people in one change succeeds under chunked delete guards', async () => {
+			await freshTree();
+			const people = Array.from({ length: 105 }, (_, i) => person(`p-chk-del-${i}`, `Person${i}`));
+			await add(
+				...people.map((p) => ({ table: 'individuals' as const, id: p.id, before: null, after: p }))
+			);
+
+			const delOps: RowOp[] = people.map((p) => ({
+				table: 'individuals' as const,
+				id: p.id,
+				before: p,
+				after: null
+			}));
+			await expect(add(...delOps)).resolves.not.toBeNull();
+		});
+
+		it('inserting 105 events across 105 distinct people in one change succeeds under chunked target existence guards', async () => {
+			await freshTree();
+			const people = Array.from({ length: 105 }, (_, i) => person(`p-chk-ev-${i}`, `Person${i}`));
+			await add(
+				...people.map((p) => ({ table: 'individuals' as const, id: p.id, before: null, after: p }))
+			);
+
+			const evOps: RowOp[] = people.map((p, i) => {
+				const ev = eventRow(`ev-chk-ins-${i}`, 'INDIVIDUAL', p.id);
+				return { table: 'events' as const, id: ev.id, before: null, after: ev };
+			});
+			await expect(add(...evOps)).resolves.not.toBeNull();
+		});
+	});
+
+	describe('cross-tree target rejection', () => {
+		it('refuses to insert records in one tree pointing to entities in another tree', async () => {
+			await freshTree();
+			const otherActor = await createTestUser(t.db);
+			const otherTreeId = await createTestTree(t.db, otherActor);
+
+			const otherPerson = { ...person('p-other-1', 'OtherPerson'), treeId: otherTreeId };
+			const otherUnion = { ...unionRow('u-other-1'), treeId: otherTreeId };
+			const otherSource = { ...sourceRow('s-other-1'), treeId: otherTreeId };
+			const otherRepo = { ...repoRow('r-other-1'), treeId: otherTreeId };
+			const otherEvent = {
+				...eventRow('ev-other-1', 'INDIVIDUAL', otherPerson.id),
+				treeId: otherTreeId
+			};
+
+			await store.commit({
+				treeId: otherTreeId,
+				actorId: otherActor.userId,
+				kind: 'test',
+				summary: 'seed other tree',
+				changes: [],
+				isUndoable: true,
+				ops: [
+					{ table: 'individuals', id: otherPerson.id, before: null, after: otherPerson },
+					{ table: 'unions', id: otherUnion.id, before: null, after: otherUnion },
+					{ table: 'sources', id: otherSource.id, before: null, after: otherSource },
+					{ table: 'repositories', id: otherRepo.id, before: null, after: otherRepo },
+					{ table: 'events', id: otherEvent.id, before: null, after: otherEvent }
+				]
+			});
+
+			const localPerson1 = person('p-local-1', 'Local1');
+			const localPerson2 = person('p-local-2', 'Local2');
+			const localSource = sourceRow('s-local-1');
+			const localMedia = mediaItemRow('m-local-1');
+			await add(
+				{ table: 'individuals', id: localPerson1.id, before: null, after: localPerson1 },
+				{ table: 'individuals', id: localPerson2.id, before: null, after: localPerson2 },
+				{ table: 'sources', id: localSource.id, before: null, after: localSource },
+				{ table: 'media_items', id: localMedia.id, before: null, after: localMedia }
+			);
+
+			// 1. event -> otherTree person (INDIVIDUAL)
+			const evP = eventRow('ev-xt-p', 'INDIVIDUAL', otherPerson.id);
+			await expect(
+				add({ table: 'events', id: evP.id, before: null, after: evP })
+			).rejects.toMatchObject(conflict);
+
+			// 2. event -> otherTree union (FAMILY)
+			const evU = eventRow('ev-xt-u', 'FAMILY', otherUnion.id, 'MARR');
+			await expect(
+				add({ table: 'events', id: evU.id, before: null, after: evU })
+			).rejects.toMatchObject(conflict);
+
+			// 3. media_link -> otherTree entityId
+			const mlEnt = mediaLinkRow('ml-xt-ent', localMedia.id, otherPerson.id);
+			await expect(
+				add({ table: 'media_links', id: mlEnt.id, before: null, after: mlEnt })
+			).rejects.toMatchObject(conflict);
+
+			// 4. media_link -> otherTree factId
+			const mlFact = mediaLinkRow('ml-xt-fact', localMedia.id, localPerson1.id, otherEvent.id);
+			await expect(
+				add({ table: 'media_links', id: mlFact.id, before: null, after: mlFact })
+			).rejects.toMatchObject(conflict);
+
+			// 5. parent_child -> otherTree unionId
+			const pc = parentChildRow('pc-xt-u', localPerson1.id, localPerson2.id, otherUnion.id);
+			await expect(
+				add({ table: 'parent_child', id: pc.id, before: null, after: pc })
+			).rejects.toMatchObject(conflict);
+
+			// 6. person_names -> otherTree unionId
+			const pn = nameRow('pn-xt-u', localPerson1.id, otherUnion.id);
+			await expect(
+				add({ table: 'person_names', id: pn.id, before: null, after: pn })
+			).rejects.toMatchObject(conflict);
+
+			// 7. source_repositories -> otherTree sourceId
+			const srSrc = sourceRepoRow('sr-xt-src', otherSource.id, null);
+			await expect(
+				add({ table: 'source_repositories', id: srSrc.id, before: null, after: srSrc })
+			).rejects.toMatchObject(conflict);
+
+			// 8. source_repositories -> otherTree repositoryId
+			const srRepo = sourceRepoRow('sr-xt-repo', localSource.id, otherRepo.id);
+			await expect(
+				add({ table: 'source_repositories', id: srRepo.id, before: null, after: srRepo })
+			).rejects.toMatchObject(conflict);
 		});
 	});
 });
