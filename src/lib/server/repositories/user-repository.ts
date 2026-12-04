@@ -15,6 +15,7 @@ import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { InstallRepository } from './install-repository';
 import { MemberRepository, memberLabel, type JoinedInvitation } from './member-repository';
+import { chunkIds } from './param-chunks';
 
 const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
@@ -292,20 +293,24 @@ export class UserRepository {
 			.innerJoin(trees, eq(trees.id, treeMemberships.treeId))
 			.where(eq(treeMemberships.userId, userId));
 		if (mine.length === 0) return [];
-		const owners = await this.db
-			.select({ treeId: treeMemberships.treeId, name: users.name, email: users.email })
-			.from(treeMemberships)
-			.innerJoin(users, eq(users.id, treeMemberships.userId))
-			.where(
-				and(
-					inArray(
-						treeMemberships.treeId,
-						mine.map((tree) => tree.id)
-					),
-					eq(treeMemberships.role, 'owner'),
-					ne(treeMemberships.userId, userId)
-				)
-			);
+		const owners: { treeId: string; name: string | null; email: string }[] = [];
+		for (const part of chunkIds(
+			mine.map((tree) => tree.id),
+			90
+		)) {
+			const batch = await this.db
+				.select({ treeId: treeMemberships.treeId, name: users.name, email: users.email })
+				.from(treeMemberships)
+				.innerJoin(users, eq(users.id, treeMemberships.userId))
+				.where(
+					and(
+						inArray(treeMemberships.treeId, part),
+						eq(treeMemberships.role, 'owner'),
+						ne(treeMemberships.userId, userId)
+					)
+				);
+			owners.push(...batch);
+		}
 		return mine.map((tree) => ({
 			name: tree.name,
 			owners: owners
