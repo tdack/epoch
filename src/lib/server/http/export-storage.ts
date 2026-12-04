@@ -82,12 +82,24 @@ export async function openSegmentedExport(
 						exportSegmentKey(parsed.treeId, parsed.clientUuid, index)
 					);
 					if (!segment || segment.size !== manifest.lengths[index]) {
+						// A segment opened and then refused still holds its R2 response open.
+						try {
+							await segment?.body?.cancel?.();
+						} catch {
+							// The segment is being refused anyway: its stream is not the error to report.
+						}
 						return controller.error(new Error('An export segment is missing or changed'));
 					}
 					reader = (segment.body as unknown as ReadableStream<Uint8Array>).getReader();
 				}
 				const { done: isDone, value } = await reader.read();
 				if (isDone) {
+					// The reader's lock would keep the finished segment's stream unreleased.
+					try {
+						reader.releaseLock();
+					} catch {
+						// Already released or errored: nothing left to hand back.
+					}
 					reader = undefined;
 					index++;
 					continue;
@@ -95,7 +107,15 @@ export async function openSegmentedExport(
 				return controller.enqueue(value);
 			}
 		},
-		cancel: (reason) => reader?.cancel(reason)
+		// Awaited by the stream machinery, so the guarded rejection here is what a cancelling client
+		// sees: an R2 cancel failure is worth no error on a response being walked away from.
+		cancel: async (reason) => {
+			try {
+				await reader?.cancel(reason);
+			} catch {
+				// Nothing left to do: the caller has stopped reading either way.
+			}
+		}
 	});
 	const length = manifestTotal(manifest);
 	return { body: fixedLengthBody(joined, length), length, filename: manifest.filename };

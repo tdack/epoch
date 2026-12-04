@@ -241,10 +241,14 @@ server under `vite preview` would reopen it; check this item before changing how
 
 **Locations**
 
-- `src/lib/server/services/upload-service.ts:210-238`
-- `src/lib/server/services/upload-service.ts:250-275`
-- `src/lib/server/services/upload-service.ts:329-335`
+- `src/lib/server/services/upload-service.ts:97-103`
+- `src/lib/server/services/upload-service.ts:166-177`
+- `src/lib/server/services/upload-service.ts:248-267`
+- `src/lib/server/services/upload-service.ts:268-275`
+- `src/lib/server/services/upload-service.ts:276-282`
+- `src/lib/server/services/upload-service.ts:373-384`
 - `src/lib/server/repositories/upload-repository.ts:121-128`
+- `src/lib/server/services/upload-service.test.ts:162-177, 357-370, 372-407, 409-435, 437-452, 482-497`
 
 **Cause.** `complete` calls `closeOpen(session.id, 'complete')` and ignores its `boolean` return
 value. If a racing `discard`, `sweepExpired` or `abort` moved the session to `aborted`, `complete`
@@ -258,11 +262,57 @@ the cleanup deletes a valid R2 object.
 on `false`, and re-read the session state before `discard` or before deleting objects on the failure
 paths.
 
+**Implemented** on `fix/audit-batch-b-uploads-r2` (2026-12-03). Every close is now conditional on
+the caller being the one that made it, so only the request that owns an outcome acts on it.
+
+- **Only the closer cleans up.** `discard` asks `closeOpen(sessionId, 'aborted')` first and aborts
+  the R2 multipart upload only when that call made the change. A request that lost the race to an
+  `abort`, a `sweepExpired` or a `complete` leaves the winner's outcome alone.
+- **A failed assembly is read before anything is discarded.** When R2 refuses to assemble the
+  parts, `complete` re-reads the session first. If it now says `complete`, a racing `complete`
+  assembled the same parts a moment earlier, so that caller's success is this one's answer and the
+  same DTO is returned. If it says anything other than `open`, another request closed the session
+  and the call is refused with `ConcurrencyConflictError`, which `errorResponse` answers 409.
+- **The object is looked for before the upload is discarded.** A session still `open` after that
+  re-read may already have its object: the racing `complete` assembled it in the window before it
+  closed the session. So `complete` heads the key, and calls `discard` only when no object is
+  there. An object that exists is not aborted, and the call continues to the size check, where it
+  closes the session as `complete` and returns the shared DTO.
+- **A discard can still lose the close.** `complete` re-reads the session after the discard: if it
+  now says `complete`, a completion landed between the head and the discard, so the same DTO is
+  returned. Otherwise the upload still fails.
+- **A size mismatch deletes the object only when this call closed the session.** The object
+  cannot be aborted once assembled, so the delete is gated on `closeOpen(session.id, 'aborted')`
+  answering `true`. A session another request closed is left alone.
+- **The final close is checked, not assumed.** `complete` closes the session with
+  `closeOpen(session.id, 'complete')` and reads the `boolean`. On `true` it returns the DTO. On
+  `false` it re-reads the session: `complete` means the other request finished the same upload, so
+  the same DTO is returned and a duplicate `complete` is idempotent; any other status — an `abort`
+  or a sweep — raises `ConcurrencyConflictError`, which `errorResponse` answers 409.
+- **`create` fails closed on its own upload.** A `create` whose row cannot be written closes and
+  aborts the multipart upload unconditionally. The session id never left that call, so no other
+  request can be using the upload; there may be no row at all when the insert itself was what
+  failed. The close is wrapped in `.catch`, because a D1 outage is the likeliest cause of the
+  failure and takes the cleanup write down with it: swallowing that keeps the original error and
+  still sends the R2 abort.
+
+The audit's fix proposed re-reading the session before `discard` and before each delete. The
+failure path now does exactly that — it re-reads the session, and heads the key, before it
+discards. The conditional close stays the gate on every cleanup, so the check and the action
+cannot come apart: a request that did not win the close does not delete anything.
+
+**Residual.** The window between the head and the discard is still open: if a racing `complete`
+assembles the object after the head but before the discard, the discard closes the session as
+`aborted` and the object can no longer be aborted, so it is left at
+`staging/uploads/<treeId>/<sessionId>` under an aborted session and both callers fail. The
+`staging/` lifecycle rule removes the object after seven days
+([development.md](./development.md), "Storage cleanup").
+
 **Checklist**
 
-- [ ] Check the `boolean` returned by `closeOpen(..., 'complete')` and re-read the session state on `false`
-- [ ] Re-read the session state before `discard` and before deleting objects on the failure paths
-- [ ] Cover a `complete` racing an `abort` with a test
+- [x] Check the `boolean` returned by `closeOpen(..., 'complete')` and re-read the session state on `false`
+- [x] Re-read the session state before `discard` and before deleting objects on the failure paths
+- [x] Cover a `complete` racing an `abort` with a test
 
 #### 6. Concurrent co-owner departures can leave a tree ownerless — [MEDIUM]
 
@@ -372,8 +422,10 @@ and the source and repository links, plus insert-side target checks.
 
 **Locations**
 
-- `src/routes/api/media/[...key]/+server.ts:43, 69-71`
-- `src/lib/server/http/export-storage.ts:81-93`
+- `src/routes/api/media/[...key]/+server.ts:69-78`
+- `src/lib/server/http/export-storage.ts:84-92, 96-102, 110-118`
+- `src/routes/api/media/[...key]/serve.test.ts:218-244`
+- `src/lib/server/services/gdz-export-service.test.ts:231-298`
 
 **Cause.** The media GET opens an R2 object and returns 304 on an ETag match without
 `object.body.cancel()`. `openSegmentedExport` errors on a size mismatch without cancelling
@@ -384,11 +436,31 @@ and the source and repository links, plus insert-side target checks.
 **Fix.** Call `await object.body.cancel()` before returning the 304, cancel `segment.body` on a
 mismatch, and call `reader.releaseLock()` when `done`.
 
+**Implemented** on `fix/audit-batch-b-uploads-r2` (2026-12-03). Both leaks are closed at the point
+where the response stops being sent.
+
+- **A 304 cancels the body it does not send.** The media route cancels `object.body` before it
+  returns the 304, so the R2 response is not left open for a revalidation that carries no bytes.
+- **A refused segment is cancelled.** `openSegmentedExport` cancels the segment body when the
+  segment is missing or its size does not match the manifest, then errors the joined stream.
+- **A finished segment releases its reader.** When a segment's reader reports `done`,
+  `openSegmentedExport` calls `releaseLock()`, so the reader's lock does not keep the finished
+  stream unreleased.
+
+Every one of the three is wrapped in `try`/`catch`, so a cleanup that fails cannot turn the
+response it belongs to into an error: a 304 that cannot cancel is still a 304, a segment that
+cannot cancel still errors the joined stream, and a reader that has already been released or has
+errored is not a failure. The `catch` covers a thrown error and a rejected promise alike, so a
+`cancel` that throws synchronously is ignored in the same way as one that rejects — which a
+`.catch()` on the returned promise alone could not do. The joined export stream's own `cancel`
+callback is guarded the same way: it runs when a client walks away from the response, and an R2
+cancel that fails there is worth no error on a response nobody is reading.
+
 **Checklist**
 
-- [ ] Call `await object.body.cancel()` before returning the 304
-- [ ] Cancel `segment.body` on a size mismatch
-- [ ] Call `reader.releaseLock()` when `done`
+- [x] Call `await object.body.cancel()` before returning the 304
+- [x] Cancel `segment.body` on a size mismatch
+- [x] Call `reader.releaseLock()` when `done`
 
 ### Low
 

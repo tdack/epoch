@@ -32,6 +32,17 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   challenge again.
 - **A cached sign-in no longer outlives the token behind it (audit Low #13).** The admission cache
   is capped at the sign-in's own expiry, not only at its own short lifetime.
+- **An upload completed and aborted at the same time no longer reports a false success (audit
+  Medium #5).** One request closes the upload session, and only that request acts on the result: a
+  duplicate completion answers with the same result, and a completion that lost to an abort is
+  refused with a 409 rather than reported as a success the session no longer backs. Two completions
+  that race to assemble the same parts now both answer with the same result, and an upload the
+  database refuses to register no longer leaves its staged bytes behind.
+- **A response that carries no bytes no longer leaves an R2 stream open (audit Medium #10).** A
+  cached media response cancels the body it does not send, and a segmented export cancels a segment
+  it refuses and releases the reader of each one it finishes. A cleanup that fails is ignored, so
+  it cannot turn the response it belongs to into an error, and a download the client walks away
+  from no longer fails because its own cancellation failed.
 
 ## 2026-11-16 to 2026-11-22
 

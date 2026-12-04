@@ -4,7 +4,12 @@ import { eq } from 'drizzle-orm';
 import { env } from 'cloudflare:test';
 import { treeMemberships } from '../db/schema';
 import type { R2Bucket, R2ListOptions } from '@cloudflare/workers-types';
-import { NotFoundError, PayloadTooLargeError, ValidationError } from '../domain/errors';
+import {
+	ConcurrencyConflictError,
+	NotFoundError,
+	PayloadTooLargeError,
+	ValidationError
+} from '../domain/errors';
 import { UploadRepository } from '../repositories/upload-repository';
 import { FakeMultipartBucket } from '../testing/fake-multipart-bucket';
 import {
@@ -153,6 +158,23 @@ describe('UploadService.create', () => {
 			owner.context
 		);
 	});
+
+	it('aborts the staged upload when its session row cannot be written', async () => {
+		vi.spyOn(UploadRepository.prototype, 'insert').mockRejectedValue(
+			new Error('D1 is unavailable')
+		);
+		// One D1 outage takes `closeOpen` down too. Its failure must not become the thrown error,
+		// and it must not stop the R2 abort.
+		vi.spyOn(UploadRepository.prototype, 'closeOpen').mockRejectedValue(
+			new Error('the cleanup write failed as well')
+		);
+		try {
+			await expect(service().create(media(10), owner.context)).rejects.toThrow('D1 is unavailable');
+			expect([...bucket.uploads.values()].map((upload) => upload.state)).toEqual(['aborted']);
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
 });
 
 describe('UploadService.putPart', () => {
@@ -279,6 +301,26 @@ describe('UploadService.describe', () => {
 });
 
 describe('UploadService.complete', () => {
+	/**
+	 * Closes the session as a racing request would, right before the call under test makes its own
+	 * close, so the call under test loses it deterministically.
+	 */
+	function raceCloseOpen(status: 'complete' | 'aborted') {
+		const realCloseOpen = UploadRepository.prototype.closeOpen;
+		let hasRaced = false;
+		vi.spyOn(UploadRepository.prototype, 'closeOpen').mockImplementation(async function (
+			this: UploadRepository,
+			id: string,
+			next: 'complete' | 'aborted'
+		) {
+			if (next === 'complete' && !hasRaced) {
+				hasRaced = true;
+				await realCloseOpen.call(this, id, status);
+			}
+			return realCloseOpen.call(this, id, next);
+		});
+	}
+
 	it('names the missing parts and leaves the session open', async () => {
 		const svc = service();
 		const { sessionId } = await svc.create(media(25), owner.context);
@@ -311,6 +353,103 @@ describe('UploadService.complete', () => {
 		await svc.complete(sessionId, owner.context);
 		await expect(svc.complete(sessionId, owner.context)).rejects.toThrow(/closed/);
 	});
+
+	it('refuses when a racing abort closed the session first, and stays aborted', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		raceCloseOpen('aborted');
+		try {
+			await expect(svc.complete(sessionId, owner.context)).rejects.toThrow(
+				ConcurrencyConflictError
+			);
+		} finally {
+			vi.restoreAllMocks();
+		}
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('aborted');
+	});
+
+	it('answers both callers when two completes assemble the same parts', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		const row = (await new UploadRepository(t.db).find(sessionId))!;
+
+		// Hold the first caller inside its post-assembly head: R2 has the object, D1 still says
+		// open. That is the window in which a second caller's assembly fails.
+		const realHead = bucket.head.bind(bucket);
+		let isHeld = false;
+		let releaseHead!: () => void;
+		const headHeld = new Promise<void>((resolve) => (releaseHead = resolve));
+		let onHeld!: () => void;
+		const isInHead = new Promise<void>((resolve) => (onHeld = resolve));
+		bucket.head = async (key: string) => {
+			if (!isHeld) {
+				isHeld = true;
+				onHeld();
+				await headHeld;
+			}
+			return realHead(key);
+		};
+
+		const winner = svc.complete(sessionId, owner.context);
+		await isInHead;
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('open');
+
+		// Its R2 complete throws, so it takes the failure path while the session is still open.
+		const loser = await svc.complete(sessionId, owner.context);
+		releaseHead();
+		expect(await winner).toEqual(loser);
+		expect(loser).toEqual({ sessionId, r2Key: row.r2Key, totalBytes: 10 });
+
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('complete');
+		expect(bucket.objects.has(row.r2Key)).toBe(true);
+	});
+
+	it('refuses when an abort closed the session before the assembly failed', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		const row = (await new UploadRepository(t.db).find(sessionId))!;
+		const realResume = bucket.resumeMultipartUpload.bind(bucket);
+		vi.spyOn(bucket, 'resumeMultipartUpload').mockImplementation((key, uploadId) => {
+			const upload = realResume(key, uploadId);
+			return {
+				...upload,
+				complete: async () => {
+					await new UploadRepository(t.db).closeOpen(sessionId, 'aborted');
+					throw new Error('The specified multipart upload does not exist');
+				}
+			} as unknown as ReturnType<typeof realResume>;
+		});
+		try {
+			await expect(svc.complete(sessionId, owner.context)).rejects.toThrow(
+				ConcurrencyConflictError
+			);
+		} finally {
+			vi.restoreAllMocks();
+		}
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('aborted');
+		// The session was already closed, so this call had no abort of its own to send.
+		expect(bucket.uploads.get(row.r2UploadId)?.state).toBe('open');
+	});
+
+	it('answers the same result when a duplicate complete closed the session first', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		await svc.putPart(sessionId, 1, 10, stream(10), owner.context);
+		raceCloseOpen('complete');
+		try {
+			expect(await svc.complete(sessionId, owner.context)).toEqual({
+				sessionId,
+				r2Key: `staging/uploads/${treeId}/${sessionId}`,
+				totalBytes: 10
+			});
+		} finally {
+			vi.restoreAllMocks();
+		}
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('complete');
+	});
 });
 
 describe('UploadService.abort', () => {
@@ -338,6 +477,23 @@ describe('UploadService.abort', () => {
 
 	it('refuses a session that does not exist', async () => {
 		await expect(service().abort('nope', owner.context)).rejects.toThrow(NotFoundError);
+	});
+
+	it('leaves R2 alone when another request closed the session first', async () => {
+		const svc = service();
+		const { sessionId } = await svc.create(media(10), owner.context);
+		const row = (await new UploadRepository(t.db).find(sessionId))!;
+		vi.spyOn(UploadRepository.prototype, 'closeOpen').mockResolvedValue(false);
+		const resume = vi.spyOn(bucket, 'resumeMultipartUpload');
+		try {
+			await svc.abort(sessionId, owner.context);
+		} finally {
+			vi.restoreAllMocks();
+		}
+		// The upload is still open in R2 and untouched in D1: the abort belongs to the winner.
+		expect(resume).not.toHaveBeenCalled();
+		expect(bucket.uploads.get(row.r2UploadId)?.state).toBe('open');
+		expect((await new UploadRepository(t.db).find(sessionId))?.status).toBe('open');
 	});
 });
 
