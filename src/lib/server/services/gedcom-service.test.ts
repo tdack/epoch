@@ -312,6 +312,39 @@ describe('importFile', () => {
 		expect(objects.size).toBe(0);
 	});
 
+	it('cleans up a newly created tree when queued import setup fails, but leaves an existing tree untouched', async () => {
+		const s = await tree();
+		const { bucket } = fakeBucket();
+		const failingWorkflow = {
+			create: async () => {
+				throw new Error('Workflow service unavailable');
+			}
+		};
+		const service = new GedcomService(t.db, { bucket, importWorkflow: failingWorkflow });
+
+		// 1. Failure for a brand-new tree: should delete the created tree
+		const user = await createTestUser(t.db, 'import-new-tree-owner');
+		await createTestTree(t.db, user, 'owner');
+
+		await expect(
+			service.importFile(
+				fileOf({ treeId: null, treeName: 'Failing New Tree', sizeBytes: 3 * 1024 * 1024 }),
+				user.context
+			)
+		).rejects.toThrow('Workflow service unavailable');
+
+		const foundNew = await t.db.select().from(trees).where(eq(trees.name, 'Failing New Tree'));
+		expect(foundNew).toHaveLength(0);
+
+		// 2. Failure for an existing tree: the existing tree must NOT be deleted
+		await expect(
+			service.importFile(fileOf({ treeId: s.treeId, sizeBytes: 3 * 1024 * 1024 }), s.owner.context)
+		).rejects.toThrow('Workflow service unavailable');
+
+		const foundExisting = await t.db.select().from(trees).where(eq(trees.id, s.treeId));
+		expect(foundExisting).toHaveLength(1);
+	});
+
 	it('writes nothing for a job a newer import expired, keeping the tree’s rows', async () => {
 		const s = await tree();
 		const service = new GedcomService(t.db);

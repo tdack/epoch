@@ -41,6 +41,7 @@ import { buildGedcomString } from '../gedcom/serializer';
 import type { GedcomFormat } from '../gedcom/tags';
 import { GedcomRepository } from '../repositories/gedcom-repository';
 import { ImportJobRepository } from '../repositories/import-job-repository';
+import { TreeRepository } from '../repositories/tree-repository';
 import { UserRepository } from '../repositories/user-repository';
 import {
 	parseExportInstanceId,
@@ -368,9 +369,18 @@ export class GedcomService {
 				});
 			} catch (err) {
 				// Another import already holds this tree. The staged text is this request's own, so it
-				// goes with the refusal, and the caller can try again once the other import ends. The
-				// tree stays, as it does for any other failure here: an empty tree the caller can see.
+				// goes with the refusal. A newly created tree is cleaned up so no empty tree is left behind.
 				await bucket.delete(r2ObjectKey).catch(() => undefined);
+				if (isNewTree) {
+					try {
+						await new TreeRepository(this.db).delete(treeId);
+					} catch (cleanupErr) {
+						console.error(
+							'Failed to clean up newly created tree after job creation failure',
+							cleanupErr
+						);
+					}
+				}
 				throw err;
 			}
 			try {
@@ -381,9 +391,19 @@ export class GedcomService {
 				});
 			} catch (err) {
 				// Nothing will ever read the staged text, and a pending row with no instance would poll
-				// forever. A failed cleanup is left to the `staging/` lifecycle rule.
+				// forever. A newly created tree is cleaned up so no empty tree is left behind.
 				await bucket.delete(r2ObjectKey).catch(() => undefined);
 				await this.jobs.fail(jobId, 'The import could not be started.').catch(() => undefined);
+				if (isNewTree) {
+					try {
+						await new TreeRepository(this.db).delete(treeId);
+					} catch (cleanupErr) {
+						console.error(
+							'Failed to clean up newly created tree after workflow creation failure',
+							cleanupErr
+						);
+					}
+				}
 				throw err;
 			}
 			return { status: 'queued', treeId, jobId };

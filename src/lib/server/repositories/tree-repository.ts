@@ -92,6 +92,8 @@ export async function nextTreePosition(db: DbClient): Promise<number> {
 	return row?.next ?? 0;
 }
 
+const SLUG_COLLISION = /UNIQUE constraint failed: trees\.slug/;
+
 export class TreeRepository {
 	constructor(private db: DbClient) {}
 
@@ -299,36 +301,58 @@ export class TreeRepository {
 		description: string | null,
 		ownerUserId: string
 	): Promise<TreeSummary> {
-		const treeId = crypto.randomUUID();
-		const now = new Date();
+		const trimmedName = name.trim();
+		const trimmedDesc = description?.trim() || null;
+		// shortcut: bounded to 5 attempts on slug collision; upgrade to backoff if needed.
+		const MAX_ATTEMPTS = 5;
+		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+			const treeId = crypto.randomUUID();
+			const now = new Date();
 
-		const newTree = {
-			id: treeId,
-			position: await nextTreePosition(this.db),
-			slug: await availableTreeSlug(this.db, name),
-			name: name.trim(),
-			description: description?.trim() || null,
-			version: 1,
-			createdAt: now,
-			updatedAt: now
-		};
+			const newTree = {
+				id: treeId,
+				position: await nextTreePosition(this.db),
+				slug: await availableTreeSlug(this.db, name),
+				name: trimmedName,
+				description: trimmedDesc,
+				version: 1,
+				createdAt: now,
+				updatedAt: now
+			};
 
-		await this.db.insert(trees).values(newTree);
+			try {
+				await this.db.batch([
+					this.db.insert(trees).values(newTree),
+					this.db.insert(treeMemberships).values({
+						id: crypto.randomUUID(),
+						treeId,
+						userId: ownerUserId,
+						role: 'owner',
+						createdAt: now,
+						updatedAt: now
+					})
+				]);
 
-		// Automatically assign creator as owner
-		await this.db.insert(treeMemberships).values({
-			id: crypto.randomUUID(),
-			treeId,
-			userId: ownerUserId,
-			role: 'owner',
-			createdAt: now,
-			updatedAt: now
-		});
-
-		return {
-			...newTree,
-			role: 'owner'
-		};
+				return {
+					...newTree,
+					role: 'owner'
+				};
+			} catch (error) {
+				const message = `${(error as Error)?.message ?? ''} ${(error as { cause?: Error })?.cause?.message ?? ''}`;
+				if (SLUG_COLLISION.test(message)) {
+					if (attempt === MAX_ATTEMPTS) {
+						throw new ConcurrencyConflictError(
+							'Could not allocate a unique address for this tree. Please try again.'
+						);
+					}
+					continue;
+				}
+				throw error;
+			}
+		}
+		throw new ConcurrencyConflictError(
+			'Could not allocate a unique address for this tree. Please try again.'
+		);
 	}
 
 	async update(
