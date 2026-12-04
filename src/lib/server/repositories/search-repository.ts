@@ -131,7 +131,8 @@ export class SearchRepository {
 		lensRootId: string | null = null
 	): SQL {
 		// Named, because SQLite picks the tree index when both can serve and then reads the whole tree.
-		// Candidates list is bounded to <=8 entries by xrefCandidates, well below the 100-parameter limit.
+		// The candidate list is bounded to <=8 entries by `xrefCandidates`, well below D1's
+		// 100-parameter limit, so it is never chunked.
 		return sql`select i.id as id from individuals i indexed by idx_ind_xref where i.tree_id = ${treeId} and i.xref_id in (${sql.join(
 			candidates.map((c) => sql`${c}`),
 			sql`, `
@@ -145,7 +146,6 @@ export class SearchRepository {
 		scope: Scope,
 		lensRootId: string | null = null
 	): Promise<string[]> {
-		// xrefCandidates returns at most 8 bounded variants, well below the D1 parameter limit.
 		const candidates = xrefCandidates(text);
 		if (candidates.length === 0) return [];
 		return (

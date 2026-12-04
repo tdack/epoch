@@ -92,6 +92,7 @@ export async function nextTreePosition(db: DbClient): Promise<number> {
 	return row?.next ?? 0;
 }
 
+/** Only a slug collision is retried; every other failure is the caller's to see. */
 const SLUG_COLLISION = /UNIQUE constraint failed: trees\.slug/;
 
 export class TreeRepository {
@@ -303,6 +304,8 @@ export class TreeRepository {
 	): Promise<TreeSummary> {
 		const trimmedName = name.trim();
 		const trimmedDesc = description?.trim() || null;
+		// The slug is read and the tree inserted in two statements, so two creators can pick the same
+		// one; the unique index is the backstop and the loser tries again with a fresh slug.
 		// shortcut: bounded to 5 attempts on slug collision; upgrade to backoff if needed.
 		const MAX_ATTEMPTS = 5;
 		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {

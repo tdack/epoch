@@ -13,6 +13,10 @@ import {
 import type { TreeRole } from '../../shared/roles';
 import { ValidationError } from '../domain/errors';
 
+/**
+ * A `failIf` guard aborts its batch by inserting nulls into `change_log`, so the write fails on the
+ * NOT NULL constraint and the batch rolls back. This is how that failure is recognised.
+ */
 const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
 export interface MemberRow {
@@ -297,7 +301,14 @@ export class MemberRepository {
 		return (rows[0] as InvitationRow | undefined) ?? null;
 	}
 
-	/** One pending offer per tree and address: inviting again replaces the role and restarts the clock. */
+	/**
+	 * One pending offer per tree and address. Inviting again replaces the offer and restarts the
+	 * clock, but only when the offer's role is one the actor may replace and the address is not a
+	 * member; otherwise nothing is written and null comes back. An address that is already a member
+	 * is refused by a guard in the same batch, so an offer is never written beside a membership.
+	 *
+	 * @param replaceableRoles The roles whose offer an actor may replace; a stricter offer stands.
+	 */
 	async upsertInvitation(
 		invitation: InvitationRow & { invitedBy: string; now: Date },
 		log: MembershipLogEntry,
@@ -379,8 +390,9 @@ export class MemberRepository {
 	/**
 	 * Turn the unexpired invitations `pendingFor` returned into memberships, then delete them. Run on
 	 * each authenticated request, so a person invited to a second tree gets it on their next one. A person
-	 * who is already a member keeps the role they have: an invitation never lowers one. Insert first,
-	 * delete after, so a failure between them leaves an invitation that redeems again harmlessly.
+	 * who is already a member keeps the role they have: an invitation never lowers one. An invitation
+	 * is redeemed only if it still says what the snapshot said, so an offer that changed in between is
+	 * skipped rather than applied from a stale read, and it stays pending for the next request.
 	 */
 	async redeem(
 		user: { id: string; name?: string | null },
@@ -392,6 +404,9 @@ export class MemberRepository {
 		for (const invitation of pending) {
 			const newMembershipId = crypto.randomUUID();
 			const expiresAtSeconds = Math.floor(invitation.expiresAt.getTime() / 1000);
+			// The membership is written only if the invitation still says what the snapshot said: same
+			// id, same role, same expiry. An offer that changed in between is skipped, not applied from
+			// a stale read. The values below are `tree_memberships`' columns in schema order.
 			const insertSelect = (
 				this.db.insert(treeMemberships) as unknown as {
 					select: (query: unknown) => {
@@ -429,6 +444,8 @@ export class MemberRepository {
 					kind: 'join_tree',
 					summary: `${memberLabel(user)} joined as ${invitation.role}`
 				}),
+				// The offer goes only if it is still the one that was redeemed, so a newer offer for the
+				// same address survives.
 				this.db
 					.delete(treeInvitations)
 					.where(
@@ -480,7 +497,12 @@ export class MemberRepository {
 		);
 	}
 
-	/** Abort the batch as a guard failure when `condition` holds at this point in it. */
+	/**
+	 * Abort the batch when `condition` holds at this point in it. The insert deliberately breaks
+	 * `change_log`'s NOT NULL columns, so the statement fails and the batch is rolled back: a
+	 * condition read in the same transaction as the write it refuses is the only check that cannot
+	 * be overtaken.
+	 */
 	failIf(condition: SQL) {
 		const nulls = sql.join(
 			Object.keys(getTableColumns(changeLog)).map(() => sql`null`),

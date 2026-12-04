@@ -393,6 +393,9 @@ export class GedcomService {
 			const counts = await this.runLockedImport(treeId, file, context, nameOptions);
 			return { status: 'complete', treeId, ...counts };
 		} catch (err) {
+			// A tree made for this import goes with it: an empty tree the caller did not ask for is
+			// worse than the failure. The cleanup is best-effort, because the failure is what the
+			// caller needs to hear.
 			if (isNewTree) {
 				try {
 					await new TreeRepository(this.db).delete(treeId);

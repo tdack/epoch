@@ -248,9 +248,11 @@ paths.
 
 **Locations**
 
-- `src/lib/server/services/profile-service.ts:171-192`
-- `src/lib/server/repositories/user-repository.ts:267-280`
-- `src/lib/server/repositories/user-repository.ts:321-360`
+- `src/lib/server/services/profile-service.ts:155-202`
+- `src/lib/server/repositories/user-repository.ts:274-288`
+- `src/lib/server/repositories/user-repository.ts:328-397`
+- `src/lib/server/repositories/member-repository.ts:500-514`
+- `src/lib/server/services/profile-service-leave.test.ts:193-241`
 
 **Cause.** `leaveBlockers` (`soleOwnerTrees`) runs separately from `UserRepository.leave`, which
 deletes memberships without the `keepsAnOwner` predicate that `MemberRepository.leave` uses.
@@ -261,20 +263,39 @@ owners on a tree.
 **Fix.** Enforce last-owner preservation inside the departure batch with an aborting SQL predicate,
 and throw `LeaveBlockedError` or a conflict when it is violated.
 
+**Implemented** on `fix/audit-batch-c-membership-trees` (2026-12-04).
+
+- **The check is inside the batch.** `MemberRepository.failIf` aborts its batch when a condition
+  holds, so `UserRepository.leave` puts the sole-owner predicate at index 0 of the batch that
+  removes the memberships. The check is read at write time rather than before it, so two co-owners
+  leaving at once cannot both pass it.
+- **The refusal is a 409, and nothing is half done.** The guard fails on `change_log`'s NOT NULL
+  columns; the failure is recognised by its message and re-thrown as `LeaveBlockedError` (409)
+  carrying the trees the person solely owns. The batch rolls back whole, so the memberships, the
+  settings and the pending invitations all stay.
+- **The `shortcut:` note is gone.** The comment that described the race as accepted now says the
+  ownership checks in `ProfileService.leave` are for the message and that the rule is enforced in
+  the batch.
+
+**Residual.** `MemberRepository.leave`, `remove` and `changeRole` keep their own `keepsAnOwner`
+predicate, so the guard covers the path that had none rather than replacing the ones that had it.
+The guard reads `tree_memberships` as the batch sees it, so it answers for the state at write time;
+a membership created after the batch commits is not touched by it.
+
 **Checklist**
 
-- [ ] Enforce last-owner preservation inside the departure batch with an aborting SQL predicate
-- [ ] Throw `LeaveBlockedError` or a conflict when the predicate is violated
-- [ ] Replace the `shortcut:` note at `src/lib/server/services/profile-service.ts:190-191` with the enforced check
+- [x] Enforce last-owner preservation inside the departure batch with an aborting SQL predicate
+- [x] Throw `LeaveBlockedError` or a conflict when the predicate is violated
+- [x] Replace the `shortcut:` note in `src/lib/server/services/profile-service.ts` with the enforced check
 
 #### 7. Invitation replacement and redemption races apply stale roles or delete newer invitations — [MEDIUM]
 
 **Locations**
 
-- `src/lib/server/services/member-service.ts:147-186`
-- `src/lib/server/repositories/member-repository.ts:297-324`
-- `src/lib/server/repositories/member-repository.ts:363-402`
-- `src/lib/server/repositories/user-repository.ts:43-71`
+- `src/lib/server/services/member-service.ts:147-199`
+- `src/lib/server/repositories/member-repository.ts:304-357`
+- `src/lib/server/repositories/member-repository.ts:390-469`
+- `src/lib/server/services/member-service.test.ts:219-275, 489-555`
 
 **Cause.** `invite` checks `isMemberEmail` and `earlier.role` before an unconditional
 `ON CONFLICT DO UPDATE`, and `redeem` inserts the membership from a stale snapshot and deletes the
@@ -287,20 +308,42 @@ remain and re-admit a member who was later removed.
 **Fix.** Make the invitation replacement conditional on a replaceable prior role and on
 non-membership, and make redemption conditional on the matching snapshot role and expiry.
 
+**Implemented** on `fix/audit-batch-c-membership-trees` (2026-12-04).
+
+- **The replacement is conditional.** `upsertInvitation` takes the roles the actor may replace and
+  puts them in the upsert's `setWhere`, beside a check that the address is not a member. An offer
+  whose role the actor may not replace is left alone, and the write returns null.
+- **A member is refused by a guard.** The same batch carries a `failIf` on the membership, so an
+  address that has become a member is refused outright with the 400 the members page already
+  shows, rather than an offer being written beside a membership.
+- **The service turns a refusal into an answer.** `MemberService.invite` re-reads the address when
+  the write returns null and answers 400 for a member, 403 for an offer the actor may not replace,
+  and 409 for anything else, so a raced invitation is a refusal rather than a silent overwrite.
+- **Redemption is conditional on the snapshot.** The membership is inserted by an
+  `INSERT ... SELECT ... FROM tree_invitations WHERE id = ? AND role = ? AND expires_at = ?`, so it
+  is written only if the offer still says what the snapshot said. The offer is deleted by a
+  matching conditional delete in the same batch, so a newer offer for the same address survives. A
+  stale snapshot is skipped without an error, and the offer stays pending for the next request.
+
+**Residual.** The comparison uses the role and the expiry only, so an offer replaced with the same
+role and the same expiry is read as the original one. An offer written while the address was not a
+member, and taken up later through another route, still stands and can re-admit that person once
+the membership is removed.
+
 **Checklist**
 
-- [ ] Make the invitation replacement conditional on a replaceable prior role and on non-membership
-- [ ] Make redemption conditional on the matching snapshot role and expiry
-- [ ] Cover a concurrent invite and redeem with a test
+- [x] Make the invitation replacement conditional on a replaceable prior role and on non-membership
+- [x] Make redemption conditional on the matching snapshot role and expiry
+- [x] Cover a concurrent invite and redeem with a test
 
 #### 8. Tree creation is non-atomic, and slug allocation races — [MEDIUM]
 
 **Locations**
 
-- `src/lib/server/repositories/tree-repository.ts:66-84`
-- `src/lib/server/repositories/tree-repository.ts:297-332`
-- `src/lib/server/services/gedcom-service.ts:307-315`
-- `src/lib/server/services/gedcom-service.ts:328-383`
+- `src/lib/server/repositories/tree-repository.ts:300-359`
+- `src/lib/server/services/gedcom-service.ts:297-408`
+- `src/lib/server/services/tree-create.test.ts:45-62`
+- `src/lib/server/services/gedcom-service.test.ts:315-443`
 
 **Cause.** `create` reads the position and the slug, inserts `trees`, and then separately inserts the
 owner `tree_memberships` without a batch, so concurrent creators can collide on the `trees.slug`
@@ -313,12 +356,29 @@ trees left behind by failed imports.
 **Fix.** Batch the `trees` and `tree_memberships` inserts, retry the slug allocation on the unique
 constraint error, and clean up a newly created tree if the later import setup fails.
 
+**Implemented** on `fix/audit-batch-c-membership-trees` (2026-12-04).
+
+- **The tree and its owner are written together.** `TreeRepository.create` puts the `trees` insert
+  and the owner `tree_memberships` insert in one batch, so a tree with no owner cannot exist.
+- **A lost slug race is retried.** The batch is retried, and only when it fails on the
+  `trees.slug` unique constraint, with a freshly allocated slug. After 5 attempts the tree is
+  refused with a 409 rather than a raw 500, and any other failure is raised as it is.
+- **A failed import leaves no tree.** `GedcomService.importFile` wraps the staging, the queueing
+  and `runLockedImport` in one `try`, and deletes a tree it created itself when any of them
+  throws. The original error is what the caller sees; a cleanup that fails is logged, and the
+  error is still raised.
+
+**Residual.** The slug is allocated by reading the taken slugs and then inserting, so two creators
+can still pick the same one; the retry is what settles it, and it is bounded at 5 attempts. The
+cleanup removes the tree only when this request created it, so an import into a tree that already
+existed leaves that tree alone.
+
 **Checklist**
 
-- [ ] Batch the `trees` and `tree_memberships` inserts
-- [ ] Retry the slug allocation on the `trees.slug` unique constraint error
-- [ ] Clean up a newly created tree when the later import setup fails
-- [ ] Cover two concurrent tree creations with a test
+- [x] Batch the `trees` and `tree_memberships` inserts
+- [x] Retry the slug allocation on the `trees.slug` unique constraint error
+- [x] Clean up a newly created tree when the later import setup fails
+- [x] Cover two concurrent tree creations with a test
 
 #### 9. `ChangeStore` commit guards miss delete and reference races on unkeyed tables — [MEDIUM]
 
@@ -376,9 +436,10 @@ mismatch, and call `reader.releaseLock()` when `done`.
 
 **Locations**
 
-- `src/lib/server/repositories/user-repository.ts:298-301`
-- `src/lib/server/repositories/association-repository.ts:38-43`
-- `src/lib/server/repositories/search-repository.ts:134-137`
+- `src/lib/server/repositories/user-repository.ts:290-326`
+- `src/lib/server/repositories/association-repository.ts:24-48`
+- `src/lib/server/repositories/search-repository.ts:127-140`
+- `src/lib/server/repositories/chunked-id-reads.test.ts:98-144`
 
 **Cause.** `soleOwnerTrees` (`user-repository.ts:298-301`), `keptBlocksQuery` and `xrefSql` pass
 arrays to `inArray` without `chunkIds`.
@@ -388,11 +449,27 @@ arrays to `inArray` without `chunkIds`.
 
 **Fix.** Apply `chunkIds` consistently.
 
+**Implemented** on `fix/audit-batch-c-membership-trees` (2026-12-04).
+
+- **`treesWithOwners` is chunked.** The farewell email's tree list is read with
+  `chunkIds(ids, 90)`, so a person in more than 90 trees is read in several statements instead of
+  one that would exceed D1's 100 bound parameters. A test builds 110 trees and reads them back.
+- **`keptBlocksQuery` is documented as an internal helper.** It binds each XREF twice, so it takes
+  at most 40 per call; `keptBlocks` does the chunking, and the contract is written on the query
+  itself for any other caller.
+- **`xrefSql` is bounded rather than chunked.** `xrefCandidates` returns at most 8 variants of
+  what was typed, so the candidate list is always short and never needs chunking. The bound is
+  written on `xrefSql`, which is where the parameters are bound.
+
+**Residual.** `soleOwnerTrees` needed no chunking: it matches the other owners with `not exists`
+rather than an `inArray` list, so it binds no per-id parameter. The audit's cause named it in
+place of `treesWithOwners`, whose `inArray` was the list in question.
+
 **Checklist**
 
-- [ ] Chunk `soleOwnerTrees` with `chunkIds`
-- [ ] Chunk `xrefSql` with `chunkIds`
-- [ ] Make `keptBlocksQuery` chunk its own input, or document it as an internal-only caller
+- [x] Chunk `treesWithOwners` with `chunkIds`
+- [x] Keep `xrefSql` within the parameter limit, by bounding the candidate list instead of chunking it
+- [x] Make `keptBlocksQuery` chunk its own input, or document it as an internal-only caller
 
 #### 12. The public-pass cookie is a globally shared bearer value — [LOW]
 

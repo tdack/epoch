@@ -157,6 +157,9 @@ export class ProfileService {
 	 * the `users` row stays. Returns what the farewell email needs, read before the deletes since
 	 * the memberships it lists are gone afterwards. The avatar object is deleted after the commit and
 	 * a failure there is only logged: the person is already out, and a stray object harms no one.
+	 *
+	 * The ownership checks here are for the message. `UserRepository.leave` enforces the last-owner
+	 * rule inside its own batch, so a race cannot slip a tree past them.
 	 */
 	async leave(
 		confirmEmail: string,

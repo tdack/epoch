@@ -176,6 +176,8 @@ export class MemberService {
 			grantableRoles(actor)
 		);
 		if (!saved) {
+			// The checks above ran before the write and may be out of date by now. The write is the
+			// decision: it refused, so the offer was not replaced, and re-reading says why.
 			if (await this.members.isMemberEmail(treeId, email)) {
 				throw new ValidationError('That person is already a member; change their role instead');
 			}

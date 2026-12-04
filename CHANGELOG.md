@@ -22,6 +22,19 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 - **One import at a time per tree, and a retry cannot import twice.** An archive import that
   already wrote answers with its committed counts instead of writing again, and a tree refuses a
   second import with a 409 while another runs.
+- **A tree cannot lose its last owner.** Leaving Epoch or a tree is now refused when the person is
+  the only owner of a tree, and the check sits inside the write, so two co-owners leaving at the
+  same moment cannot leave a tree ownerless.
+- **An invitation is replaced or taken up only when it still says what it said.** Replacing an offer
+  now needs the right to replace it and no membership for that address, and an offer is redeemed
+  only if its role and expiry still match, so a changed offer is skipped rather than applied from
+  a stale read.
+- **Starting a tree is atomic, and a failed import leaves no tree behind.** The tree and its
+  owner membership are written together, a tree address lost to a race gets another try, and a
+  tree made for an import is removed when that import fails.
+- **Reads that name many ids stay under the database's parameter limit.** The list of trees on
+  the farewell email is read in batches, and the queries that take id lists now say how many
+  they bind.
 
 ## 2026-11-16 to 2026-11-22
 
