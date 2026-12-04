@@ -1,4 +1,5 @@
-import { and, eq, getTableColumns, gt, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableColumns, gt, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import type { BatchItem } from 'drizzle-orm/batch';
 import type { DbClient } from '../db';
 import {
 	changeLog,
@@ -10,6 +11,9 @@ import {
 	users
 } from '../db/schema';
 import type { TreeRole } from '../../shared/roles';
+import { ValidationError } from '../domain/errors';
+
+const GUARD_FAILURE = /NOT NULL constraint failed: change_log\./;
 
 export interface MemberRow {
 	userId: string;
@@ -296,8 +300,10 @@ export class MemberRepository {
 	/** One pending offer per tree and address: inviting again replaces the role and restarts the clock. */
 	async upsertInvitation(
 		invitation: InvitationRow & { invitedBy: string; now: Date },
-		log: MembershipLogEntry
-	): Promise<InvitationRow> {
+		log: MembershipLogEntry,
+		replaceableRoles: TreeRole[]
+	): Promise<InvitationRow | null> {
+		const membershipExists = sql`exists (select 1 from tree_memberships m join users u on u.id = m.user_id where m.tree_id = ${invitation.treeId} and lower(u.email) = ${invitation.email})`;
 		const upsert = this.db
 			.insert(treeInvitations)
 			.values({
@@ -316,11 +322,27 @@ export class MemberRepository {
 					invitedBy: invitation.invitedBy,
 					expiresAt: invitation.expiresAt,
 					createdAt: invitation.now
-				}
+				},
+				setWhere: and(
+					inArray(treeInvitations.role, replaceableRoles),
+					sql`not exists (select 1 from tree_memberships m join users u on u.id = m.user_id where m.tree_id = ${treeInvitations.treeId} and lower(u.email) = ${treeInvitations.email})`
+				)
 			})
 			.returning();
-		const [rows] = await this.db.batch([upsert, this.logIfChanged(log)]);
-		return rows[0] as InvitationRow;
+		try {
+			const [_, rows] = await this.db.batch([
+				this.failIf(membershipExists),
+				upsert,
+				this.logIfChanged(log)
+			]);
+			return (rows[0] as InvitationRow | undefined) ?? null;
+		} catch (error) {
+			const message = `${(error as Error)?.message ?? ''} ${(error as { cause?: Error })?.cause?.message ?? ''}`;
+			if (GUARD_FAILURE.test(message)) {
+				throw new ValidationError('That person is already a member; change their role instead');
+			}
+			throw error;
+		}
 	}
 
 	async deleteInvitation(
@@ -366,30 +388,58 @@ export class MemberRepository {
 		now: Date
 	): Promise<JoinedInvitation[]> {
 		const joined: JoinedInvitation[] = [];
+		const nowSeconds = Math.floor(now.getTime() / 1000);
 		for (const invitation of pending) {
-			const [inserted] = await this.db.batch([
-				this.db
-					.insert(treeMemberships)
-					.values({
-						id: crypto.randomUUID(),
-						treeId: invitation.treeId,
-						userId: user.id,
-						role: invitation.role,
-						createdAt: now,
-						updatedAt: now
-					})
-					.onConflictDoNothing()
-					// An empty result is the conflict: the row that did not go in is how "joined" is told.
-					.returning({ id: treeMemberships.id }),
-				// A person who was already a member did not join, so nothing is logged for them.
+			const newMembershipId = crypto.randomUUID();
+			const expiresAtSeconds = Math.floor(invitation.expiresAt.getTime() / 1000);
+			const insertSelect = (
+				this.db.insert(treeMemberships) as unknown as {
+					select: (query: unknown) => {
+						onConflictDoNothing: () => {
+							returning: (fields: unknown) => BatchItem<'sqlite'>;
+						};
+					};
+				}
+			)
+				.select(
+					sql`select
+						${newMembershipId},
+						${invitation.treeId},
+						${user.id},
+						${invitation.role},
+						null,
+						0,
+						null,
+						null,
+						0,
+						1,
+						${nowSeconds},
+						${nowSeconds}
+					from tree_invitations
+					where id = ${invitation.id} and role = ${invitation.role} and expires_at = ${expiresAtSeconds}`
+				)
+				.onConflictDoNothing()
+				.returning({ id: treeMemberships.id });
+
+			const [inserted] = (await this.db.batch([
+				insertSelect,
 				this.logIfChanged({
 					treeId: invitation.treeId,
 					actorId: user.id,
 					kind: 'join_tree',
 					summary: `${memberLabel(user)} joined as ${invitation.role}`
 				}),
-				this.db.delete(treeInvitations).where(eq(treeInvitations.id, invitation.id))
-			]);
+				this.db
+					.delete(treeInvitations)
+					.where(
+						and(
+							eq(treeInvitations.id, invitation.id),
+							eq(treeInvitations.role, invitation.role),
+							eq(treeInvitations.expiresAt, invitation.expiresAt)
+						)
+					)
+			])) as [{ id: string }[], unknown, unknown];
+
 			if (inserted.length > 0) {
 				joined.push({
 					treeId: invitation.treeId,
