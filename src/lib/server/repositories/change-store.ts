@@ -534,8 +534,8 @@ export class ChangeStore {
 	 *
 	 * These run after every write of the change, so the change's own moves and deletes are already
 	 * settled: a row still naming a deleted record is new, and a written row naming a missing
-	 * naming a missing record has lost the race. A row that keeps the reference it already had was
-	 * checked when it was written, so it is not checked again.
+	 * record has lost a race. A row that keeps the reference it already had was checked when it
+	 * was written, so it is not checked again.
 	 *
 	 * The ids are bound in chunks, because D1 allows 100 bound parameters to a statement. The media
 	 * entity check binds each id once for every table the entity could be in, so it chunks smaller.
