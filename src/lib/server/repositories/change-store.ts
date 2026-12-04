@@ -320,6 +320,7 @@ export class ChangeStore {
 			...applied.filter((op) => op.before !== null).map((op) => this.guard(op, input.treeId)),
 			...applied.flatMap((op) => this.guardedStatementsFor(op, input.treeId)),
 			...this.subjectGuards(applied, input.treeId),
+			...this.referenceGuards(applied, input.treeId),
 			...this.placeStatements(input.treeId, applied),
 			db.insert(changeLog).values({
 				id: changeId,
@@ -404,6 +405,24 @@ export class ChangeStore {
 				statement
 			];
 		}
+		if (op.table === 'unions' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from parent_child where union_id = ${op.id})`),
+				statement
+			];
+		}
+		if (op.table === 'sources' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from source_repositories where source_id = ${op.id})`),
+				statement
+			];
+		}
+		if (op.table === 'repositories' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from source_repositories where repository_id = ${op.id})`),
+				statement
+			];
+		}
 		if (op.table === 'parent_child' && op.after !== null) {
 			const { parentId, childId } = op.after;
 			return [
@@ -478,6 +497,213 @@ export class ChangeStore {
 			);
 		});
 		return [...remaining, ...missing];
+	}
+
+	/**
+	 * Reference guards for foreign-keyless or loosely linked relations across records.
+	 *
+	 * Catches delete and reference races:
+	 * - Deleting a record while another collaborator concurrently attaches events, media links, or names to it.
+	 * - Inserting or repointing references to a record that was deleted or belongs to another tree.
+	 * Runs after all row writes are applied so same-change moves or deletes are settled.
+	 */
+	private referenceGuards(ops: RowOp[], treeId: string) {
+		const guards: SQL[] = [];
+
+		// 1. Delete-side guards (for unkeyed / non-FK relations)
+		const deletedPersonIds: string[] = [];
+		const deletedUnionIds: string[] = [];
+		const deletedSourceIds: string[] = [];
+		const deletedEventIds: string[] = [];
+
+		for (const op of ops) {
+			if (op.after !== null) continue;
+			if (op.table === 'individuals') deletedPersonIds.push(op.id);
+			else if (op.table === 'unions') deletedUnionIds.push(op.id);
+			else if (op.table === 'sources') deletedSourceIds.push(op.id);
+			else if (op.table === 'events') deletedEventIds.push(op.id);
+		}
+
+		if (deletedPersonIds.length > 0) {
+			for (const ids of chunkIds(deletedPersonIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`exists (select 1 from events where entity_type = 'INDIVIDUAL' and entity_id in (${idList}))`,
+					sql`exists (select 1 from media_links where entity_id in (${idList}))`
+				);
+			}
+		}
+
+		if (deletedUnionIds.length > 0) {
+			for (const ids of chunkIds(deletedUnionIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`exists (select 1 from events where entity_type = 'FAMILY' and entity_id in (${idList}))`,
+					sql`exists (select 1 from media_links where entity_id in (${idList}))`,
+					sql`exists (select 1 from person_names where union_id in (${idList}))`
+				);
+			}
+		}
+
+		if (deletedSourceIds.length > 0) {
+			for (const ids of chunkIds(deletedSourceIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(sql`exists (select 1 from media_links where entity_id in (${idList}))`);
+			}
+		}
+
+		if (deletedEventIds.length > 0) {
+			for (const ids of chunkIds(deletedEventIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(sql`exists (select 1 from media_links where fact_id in (${idList}))`);
+			}
+		}
+
+		// 2. Insert/update-side target existence checks
+		const namedPersonIds = new Set<string>();
+		const namedUnionIds = new Set<string>();
+		const namedSourceIds = new Set<string>();
+		const namedRepositoryIds = new Set<string>();
+		const namedFactIds = new Set<string>();
+		const mediaEntityIds = new Set<string>();
+
+		for (const op of ops) {
+			if (op.after === null) continue;
+			if (op.table === 'events') {
+				const { entityType, entityId } = op.after;
+				const before = op.before;
+				if (before === null || before.entityType !== entityType || before.entityId !== entityId) {
+					if (entityType === 'INDIVIDUAL') {
+						namedPersonIds.add(entityId);
+					} else if (entityType === 'FAMILY') {
+						namedUnionIds.add(entityId);
+					} else {
+						// Unknown entityType fails unconditionally
+						guards.push(sql`1 = 1`);
+					}
+				}
+			} else if (op.table === 'media_links') {
+				const { entityId, factId } = op.after;
+				const before = op.before;
+				if (before === null || before.entityId !== entityId) {
+					mediaEntityIds.add(entityId);
+				}
+				if (factId && (before === null || before.factId !== factId)) {
+					namedFactIds.add(factId);
+				}
+			} else if (op.table === 'parent_child') {
+				const { unionId } = op.after;
+				const before = op.before;
+				if (unionId && (before === null || before.unionId !== unionId)) {
+					namedUnionIds.add(unionId);
+				}
+			} else if (op.table === 'person_names') {
+				const { unionId } = op.after;
+				const before = op.before;
+				if (unionId && (before === null || before.unionId !== unionId)) {
+					namedUnionIds.add(unionId);
+				}
+			} else if (op.table === 'source_repositories') {
+				const { sourceId, repositoryId } = op.after;
+				const before = op.before;
+				if (before === null || before.sourceId !== sourceId) {
+					namedSourceIds.add(sourceId);
+				}
+				if (repositoryId && (before === null || before.repositoryId !== repositoryId)) {
+					namedRepositoryIds.add(repositoryId);
+				}
+			}
+		}
+
+		if (namedPersonIds.size > 0) {
+			for (const ids of chunkIds([...namedPersonIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from individuals where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedUnionIds.size > 0) {
+			for (const ids of chunkIds([...namedUnionIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from unions where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedSourceIds.size > 0) {
+			for (const ids of chunkIds([...namedSourceIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from sources where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedRepositoryIds.size > 0) {
+			for (const ids of chunkIds([...namedRepositoryIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from repositories where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedFactIds.size > 0) {
+			for (const ids of chunkIds([...namedFactIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from events where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (mediaEntityIds.size > 0) {
+			for (const ids of chunkIds([...mediaEntityIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(
+						(select count(*) from individuals where id in (${idList}) and tree_id = ${treeId}) +
+						(select count(*) from unions where id in (${idList}) and tree_id = ${treeId}) +
+						(select count(*) from sources where id in (${idList}) and tree_id = ${treeId})
+					) < ${ids.length}`
+				);
+			}
+		}
+
+		return guards.map((g) => this.failIf(g));
 	}
 
 	/**

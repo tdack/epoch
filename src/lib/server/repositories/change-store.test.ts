@@ -9,6 +9,7 @@ import {
 	personNames,
 	sourceRepositories,
 	sources,
+	subtrees,
 	unionPartners,
 	unions
 } from '../db/schema';
@@ -887,6 +888,579 @@ describe('fact detail columns and undo of a change logged before them', () => {
 		expect(rebased).toEqual({
 			isOk: false,
 			mismatch: { table: 'events', id: eventId }
+		});
+	});
+});
+
+describe('ChangeStore reference guards', () => {
+	const conflict = { status: 409, details: { reason: 'CONCURRENT_WRITE' } };
+	const add = (...ops: RowOp[]) => store.commit({ ...base(), ops });
+
+	const unionRow = (id: string, version = 1) =>
+		partialRow('unions', {
+			id,
+			treeId,
+			status: 'active',
+			xrefAliases: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const sourceRow = (id: string, title = 'Parish Record', version = 1) =>
+		partialRow('sources', {
+			id,
+			treeId,
+			xref: null,
+			xrefAliases: null,
+			title,
+			author: null,
+			publication: null,
+			abbreviation: null,
+			text: null,
+			gedcomExtra: null,
+			gedcomLayout: null,
+			createdBy: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const repoRow = (id: string, name = 'County Archives', version = 1) =>
+		partialRow('repositories', {
+			id,
+			treeId,
+			xref: null,
+			xrefAliases: null,
+			name,
+			address: null,
+			gedcomExtra: null,
+			gedcomLayout: null,
+			createdBy: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const eventRow = (
+		id: string,
+		entityType: 'INDIVIDUAL' | 'FAMILY',
+		entityId: string,
+		type = 'BIRT',
+		version = 1
+	) =>
+		partialRow('events', {
+			id,
+			treeId,
+			entityType,
+			entityId,
+			type,
+			dateRaw: null,
+			dateSort: null,
+			dateSortEnd: null,
+			dateQualifier: null,
+			datePrecision: null,
+			dateCalendar: null,
+			place: null,
+			description: null,
+			value: null,
+			cause: null,
+			age: null,
+			notes: null,
+			gedcomExtra: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const mediaItemRow = (id: string, r2ObjectKey = 'keys/item1', version = 1) =>
+		partialRow('media_items', {
+			id,
+			treeId,
+			objectId: null,
+			sortOrder: null,
+			gedcomPath: null,
+			status: null,
+			r2ObjectKey,
+			cfImageId: null,
+			title: 'Photo',
+			mimeType: 'image/jpeg',
+			medium: null,
+			gedcomExtra: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const mediaLinkRow = (
+		id: string,
+		mediaId: string,
+		entityId: string,
+		factId: string | null = null
+	) =>
+		partialRow('media_links', {
+			id,
+			treeId,
+			mediaId,
+			entityId,
+			factId,
+			sortOrder: null,
+			cropTop: null,
+			cropLeft: null,
+			cropHeight: null,
+			cropWidth: null,
+			title: null,
+			gedcomExtra: null,
+			createdAt: 1_000
+		});
+
+	const nameRow = (id: string, personId: string, unionId: string | null = null, version = 1) =>
+		partialRow('person_names', {
+			id,
+			treeId,
+			personId,
+			type: 'birth',
+			givenName: 'John',
+			surname: 'Doe',
+			namePrefix: null,
+			nameSuffix: null,
+			nickname: null,
+			surnamePrefix: null,
+			gedcomType: null,
+			gedcomExtra: null,
+			dateRaw: null,
+			dateSort: null,
+			dateSortEnd: null,
+			dateQualifier: null,
+			datePrecision: null,
+			dateCalendar: null,
+			unionId,
+			isPreferred: true,
+			order: 0,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const parentChildRow = (
+		id: string,
+		parentId: string,
+		childId: string,
+		unionId: string | null = null,
+		version = 1
+	) =>
+		partialRow('parent_child', {
+			id,
+			treeId,
+			parentId,
+			childId,
+			type: 'biological',
+			status: 'active',
+			unionId,
+			gedcomPedi: null,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const sourceRepoRow = (
+		id: string,
+		sourceId: string,
+		repositoryId: string | null = null,
+		version = 1
+	) =>
+		partialRow('source_repositories', {
+			id,
+			treeId,
+			sourceId,
+			repositoryId,
+			repositoryRef: null,
+			callNumber: null,
+			gedcomExtra: null,
+			sortOrder: 0,
+			version,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	const subtreeRow = (id: string, rootPersonId: string, slug = 'branch-a', version = 1) =>
+		partialRow('subtree', {
+			id,
+			treeId,
+			name: 'Branch A',
+			slug,
+			rootPersonId,
+			position: 0,
+			isPublic: false,
+			version,
+			createdBy: null,
+			createdAt: 1_000,
+			updatedAt: 1_000
+		});
+
+	describe('delete-side concurrent races', () => {
+		it('refuses to delete a person when a concurrent event (INDIVIDUAL) was added', async () => {
+			await freshTree();
+			const p1 = person('p-del-ev', 'Peter');
+			await add({ table: 'individuals', id: p1.id, before: null, after: p1 });
+			const ev = eventRow('ev-p1', 'INDIVIDUAL', p1.id);
+			await add({ table: 'events', id: ev.id, before: null, after: ev });
+
+			await expect(
+				add({ table: 'individuals', id: p1.id, before: p1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a person when a concurrent media_link was added', async () => {
+			await freshTree();
+			const p1 = person('p-del-med', 'Peter');
+			const m1 = mediaItemRow('m-del-med');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+			const link = mediaLinkRow('ml-p1', m1.id, p1.id);
+			await add({ table: 'media_links', id: link.id, before: null, after: link });
+
+			await expect(
+				add({ table: 'individuals', id: p1.id, before: p1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a union when concurrent events (FAMILY) exist', async () => {
+			await freshTree();
+			const u1 = unionRow('u-del-ev');
+			await add({ table: 'unions', id: u1.id, before: null, after: u1 });
+			const ev = eventRow('ev-u1', 'FAMILY', u1.id, 'MARR');
+			await add({ table: 'events', id: ev.id, before: null, after: ev });
+
+			await expect(
+				add({ table: 'unions', id: u1.id, before: u1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a union when concurrent media_links exist', async () => {
+			await freshTree();
+			const u1 = unionRow('u-del-med');
+			const m1 = mediaItemRow('m-del-u');
+			await add(
+				{ table: 'unions', id: u1.id, before: null, after: u1 },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+			const link = mediaLinkRow('ml-u1', m1.id, u1.id);
+			await add({ table: 'media_links', id: link.id, before: null, after: link });
+
+			await expect(
+				add({ table: 'unions', id: u1.id, before: u1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a union when concurrent parent_child.unionId points to it', async () => {
+			await freshTree();
+			const p1 = person('pc-p1', 'Parent');
+			const p2 = person('pc-c1', 'Child');
+			const u1 = unionRow('u-del-pc');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'individuals', id: p2.id, before: null, after: p2 },
+				{ table: 'unions', id: u1.id, before: null, after: u1 }
+			);
+			const pc = parentChildRow('pc-link-1', p1.id, p2.id, u1.id);
+			await add({ table: 'parent_child', id: pc.id, before: null, after: pc });
+
+			await expect(
+				add({ table: 'unions', id: u1.id, before: u1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a union when concurrent person_names.unionId points to it', async () => {
+			await freshTree();
+			const p1 = person('pn-p1', 'Named');
+			const u1 = unionRow('u-del-pn');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'unions', id: u1.id, before: null, after: u1 }
+			);
+			const pn = nameRow('pn-link-1', p1.id, u1.id);
+			await add({ table: 'person_names', id: pn.id, before: null, after: pn });
+
+			await expect(
+				add({ table: 'unions', id: u1.id, before: u1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a source when concurrent media_links exist', async () => {
+			await freshTree();
+			const s1 = sourceRow('s-del-med');
+			const m1 = mediaItemRow('m-del-s');
+			await add(
+				{ table: 'sources', id: s1.id, before: null, after: s1 },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+			const link = mediaLinkRow('ml-s1', m1.id, s1.id);
+			await add({ table: 'media_links', id: link.id, before: null, after: link });
+
+			await expect(
+				add({ table: 'sources', id: s1.id, before: s1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a source when concurrent source_repositories exist', async () => {
+			await freshTree();
+			const s1 = sourceRow('s-del-sr');
+			await add({ table: 'sources', id: s1.id, before: null, after: s1 });
+			const sr = sourceRepoRow('sr-link-1', s1.id);
+			await add({ table: 'source_repositories', id: sr.id, before: null, after: sr });
+
+			await expect(
+				add({ table: 'sources', id: s1.id, before: s1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete a repository when concurrent source_repositories exist', async () => {
+			await freshTree();
+			const s1 = sourceRow('s-for-r');
+			const r1 = repoRow('r-del-sr');
+			await add(
+				{ table: 'sources', id: s1.id, before: null, after: s1 },
+				{ table: 'repositories', id: r1.id, before: null, after: r1 }
+			);
+			const sr = sourceRepoRow('sr-link-2', s1.id, r1.id);
+			await add({ table: 'source_repositories', id: sr.id, before: null, after: sr });
+
+			await expect(
+				add({ table: 'repositories', id: r1.id, before: r1, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to delete an event when concurrent media_links point to its factId', async () => {
+			await freshTree();
+			const p1 = person('p-fact-ev', 'Paul');
+			const ev = eventRow('ev-fact-1', 'INDIVIDUAL', p1.id);
+			const m1 = mediaItemRow('m-fact-1');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'events', id: ev.id, before: null, after: ev },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+			const link = mediaLinkRow('ml-fact-1', m1.id, p1.id, ev.id);
+			await add({ table: 'media_links', id: link.id, before: null, after: link });
+
+			await expect(
+				add({ table: 'events', id: ev.id, before: ev, after: null })
+			).rejects.toMatchObject(conflict);
+		});
+	});
+
+	describe('insert-side concurrent races', () => {
+		it('refuses to insert an event pointing to a deleted person or deleted union', async () => {
+			await freshTree();
+			const p1 = person('p-ins-ev', 'Pam');
+			await add({ table: 'individuals', id: p1.id, before: null, after: p1 });
+			await add({ table: 'individuals', id: p1.id, before: p1, after: null });
+
+			const ev1 = eventRow('ev-ins-p', 'INDIVIDUAL', p1.id);
+			await expect(
+				add({ table: 'events', id: ev1.id, before: null, after: ev1 })
+			).rejects.toMatchObject(conflict);
+
+			const u1 = unionRow('u-ins-ev');
+			await add({ table: 'unions', id: u1.id, before: null, after: u1 });
+			await add({ table: 'unions', id: u1.id, before: u1, after: null });
+
+			const ev2 = eventRow('ev-ins-u', 'FAMILY', u1.id, 'MARR');
+			await expect(
+				add({ table: 'events', id: ev2.id, before: null, after: ev2 })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to insert media_links pointing to a deleted entity or deleted factId', async () => {
+			await freshTree();
+			const p1 = person('p-ins-ml', 'Paula');
+			const m1 = mediaItemRow('m-ins-ml');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+			await add({ table: 'individuals', id: p1.id, before: p1, after: null });
+
+			const ml1 = mediaLinkRow('ml-ins-1', m1.id, p1.id);
+			await expect(
+				add({ table: 'media_links', id: ml1.id, before: null, after: ml1 })
+			).rejects.toMatchObject(conflict);
+
+			// Now test deleted factId
+			const p2 = person('p-ins-ml2', 'Penny');
+			const ev = eventRow('ev-ins-ml2', 'INDIVIDUAL', p2.id);
+			await add(
+				{ table: 'individuals', id: p2.id, before: null, after: p2 },
+				{ table: 'events', id: ev.id, before: null, after: ev }
+			);
+			await add({ table: 'events', id: ev.id, before: ev, after: null });
+
+			const ml2 = mediaLinkRow('ml-ins-2', m1.id, p2.id, ev.id);
+			await expect(
+				add({ table: 'media_links', id: ml2.id, before: null, after: ml2 })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to insert parent_child with unionId pointing to a deleted union', async () => {
+			await freshTree();
+			const p1 = person('p-pc-par', 'Father');
+			const p2 = person('p-pc-ch', 'Son');
+			const u1 = unionRow('u-ins-pc');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'individuals', id: p2.id, before: null, after: p2 },
+				{ table: 'unions', id: u1.id, before: null, after: u1 }
+			);
+			await add({ table: 'unions', id: u1.id, before: u1, after: null });
+
+			const pc = parentChildRow('pc-ins-u', p1.id, p2.id, u1.id);
+			await expect(
+				add({ table: 'parent_child', id: pc.id, before: null, after: pc })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to insert person_names with unionId pointing to a deleted union', async () => {
+			await freshTree();
+			const p1 = person('p-pn-par', 'Wife');
+			const u1 = unionRow('u-ins-pn');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'unions', id: u1.id, before: null, after: u1 }
+			);
+			await add({ table: 'unions', id: u1.id, before: u1, after: null });
+
+			const pn = nameRow('pn-ins-u', p1.id, u1.id);
+			await expect(
+				add({ table: 'person_names', id: pn.id, before: null, after: pn })
+			).rejects.toMatchObject(conflict);
+		});
+
+		it('refuses to insert source_repositories pointing to a deleted source or repository', async () => {
+			await freshTree();
+			const s1 = sourceRow('s-ins-sr');
+			const r1 = repoRow('r-ins-sr');
+			await add(
+				{ table: 'sources', id: s1.id, before: null, after: s1 },
+				{ table: 'repositories', id: r1.id, before: null, after: r1 }
+			);
+
+			// Delete source
+			await add({ table: 'sources', id: s1.id, before: s1, after: null });
+			const sr1 = sourceRepoRow('sr-ins-1', s1.id, r1.id);
+			await expect(
+				add({ table: 'source_repositories', id: sr1.id, before: null, after: sr1 })
+			).rejects.toMatchObject(conflict);
+
+			// Re-create source, delete repo
+			const s2 = sourceRow('s-ins-sr2');
+			await add({ table: 'sources', id: s2.id, before: null, after: s2 });
+			await add({ table: 'repositories', id: r1.id, before: r1, after: null });
+
+			const sr2 = sourceRepoRow('sr-ins-2', s2.id, r1.id);
+			await expect(
+				add({ table: 'source_repositories', id: sr2.id, before: null, after: sr2 })
+			).rejects.toMatchObject(conflict);
+		});
+	});
+
+	describe('positive / same-batch tests', () => {
+		it('deleting a union together with its own events, media links, and parent_child relinks in one change succeeds', async () => {
+			await freshTree();
+			const p1 = person('p-same-par', 'Dad');
+			const p2 = person('p-same-ch', 'Kid');
+			const u1 = unionRow('u-same-del');
+			const m1 = mediaItemRow('m-same-del');
+			await add(
+				{ table: 'individuals', id: p1.id, before: null, after: p1 },
+				{ table: 'individuals', id: p2.id, before: null, after: p2 },
+				{ table: 'unions', id: u1.id, before: null, after: u1 },
+				{ table: 'media_items', id: m1.id, before: null, after: m1 }
+			);
+
+			const ev = eventRow('ev-same-del', 'FAMILY', u1.id, 'MARR');
+			const ml = mediaLinkRow('ml-same-del', m1.id, u1.id);
+			const pc = parentChildRow('pc-same-del', p1.id, p2.id, u1.id);
+			const pn = nameRow('pn-same-del', p1.id, u1.id);
+			await add(
+				{ table: 'events', id: ev.id, before: null, after: ev },
+				{ table: 'media_links', id: ml.id, before: null, after: ml },
+				{ table: 'parent_child', id: pc.id, before: null, after: pc },
+				{ table: 'person_names', id: pn.id, before: null, after: pn }
+			);
+
+			// Delete union while deleting events/media links and relinking parent_child/person_names to null unionId
+			await expect(
+				add(
+					{ table: 'events', id: ev.id, before: ev, after: null },
+					{ table: 'media_links', id: ml.id, before: ml, after: null },
+					{
+						table: 'parent_child',
+						id: pc.id,
+						before: pc,
+						after: { ...pc, unionId: null, version: 2 }
+					},
+					{
+						table: 'person_names',
+						id: pn.id,
+						before: pn,
+						after: { ...pn, unionId: null, version: 2 }
+					},
+					{ table: 'unions', id: u1.id, before: u1, after: null }
+				)
+			).resolves.not.toBeNull();
+		});
+
+		it('creating a fact, media link, parent link, and source repo for records created in the same change succeeds', async () => {
+			await freshTree();
+			const p1 = person('p-cre-all', 'Alice');
+			const p2 = person('p-cre-ch', 'Bob');
+			const u1 = unionRow('u-cre-all');
+			const s1 = sourceRow('s-cre-all');
+			const r1 = repoRow('r-cre-all');
+			const m1 = mediaItemRow('m-cre-all');
+
+			const ev = eventRow('ev-cre-all', 'INDIVIDUAL', p1.id);
+			const ml = mediaLinkRow('ml-cre-all', m1.id, p1.id, ev.id);
+			const pc = parentChildRow('pc-cre-all', p1.id, p2.id, u1.id);
+			const pn = nameRow('pn-cre-all', p1.id, u1.id);
+			const sr = sourceRepoRow('sr-cre-all', s1.id, r1.id);
+
+			await expect(
+				add(
+					{ table: 'individuals', id: p1.id, before: null, after: p1 },
+					{ table: 'individuals', id: p2.id, before: null, after: p2 },
+					{ table: 'unions', id: u1.id, before: null, after: u1 },
+					{ table: 'sources', id: s1.id, before: null, after: s1 },
+					{ table: 'repositories', id: r1.id, before: null, after: r1 },
+					{ table: 'media_items', id: m1.id, before: null, after: m1 },
+					{ table: 'events', id: ev.id, before: null, after: ev },
+					{ table: 'media_links', id: ml.id, before: null, after: ml },
+					{ table: 'parent_child', id: pc.id, before: null, after: pc },
+					{ table: 'person_names', id: pn.id, before: null, after: pn },
+					{ table: 'source_repositories', id: sr.id, before: null, after: sr }
+				)
+			).resolves.not.toBeNull();
+		});
+
+		it('deleting a person who is subtrees.root_person_id succeeds (deliberately unguarded)', async () => {
+			await freshTree();
+			const p1 = person('p-root-sub', 'SubRoot');
+			await add({ table: 'individuals', id: p1.id, before: null, after: p1 });
+
+			const st = subtreeRow('sub-1', p1.id);
+			await add({ table: 'subtree', id: st.id, before: null, after: st });
+
+			// Deleting p1 should succeed even though subtrees still references root_person_id
+			await expect(
+				add({ table: 'individuals', id: p1.id, before: p1, after: null })
+			).resolves.not.toBeNull();
+
+			// Subtree still exists
+			const storedSubtree = await t.db.select().from(subtrees).where(eq(subtrees.id, st.id)).get();
+			expect(storedSubtree?.rootPersonId).toBe(p1.id);
 		});
 	});
 });
