@@ -129,11 +129,16 @@ describe('UserRepository treesWithOwners with >90 trees', () => {
 
 		const result = await new UserRepository(t.db).treesWithOwners(member.userId);
 		expect(result).toHaveLength(COUNT);
-		expect(result[0].owners).toHaveLength(1);
-		expect(result[0].owners[0].name).toBe('chunk-coowner');
-		expect(result[0].owners[0].email).toContain('chunk-coowner');
+		expect(
+			result.every(
+				(entry) =>
+					entry.owners.length === 1 &&
+					entry.owners[0].name === 'chunk-coowner' &&
+					entry.owners[0].email.includes('chunk-coowner')
+			)
+		).toBe(true);
 
 		const soleOwnerTrees = await new UserRepository(t.db).soleOwnerTrees(coOwner.userId);
-		expect(soleOwnerTrees.length).toBeGreaterThanOrEqual(COUNT);
+		expect(soleOwnerTrees).toHaveLength(COUNT);
 	});
 });
