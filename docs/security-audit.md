@@ -454,12 +454,23 @@ existed leaves that tree alone.
 
 **Locations**
 
-- `src/lib/server/repositories/change-store.ts:394-421`
-- `src/lib/server/repositories/change-store.ts:430-481`
-- `src/lib/server/db/schema/events.ts:69-77`
-- `src/lib/server/db/schema/media.ts:95-108`
-- `src/lib/server/db/schema/unions.ts:45-50, 83`
+- `src/lib/server/repositories/change-store.ts:325-345`
+- `src/lib/server/repositories/change-store.ts:394-463`
+- `src/lib/server/repositories/change-store.ts:525-743`
+- `src/lib/server/repositories/change-store.ts:1139-1163`
+- `src/lib/server/repositories/change-store.test.ts:895-1641`
+- `src/lib/server/repositories/change-store.test.ts:1101-1253`
+- `src/lib/server/repositories/change-store.test.ts:1255-1379`
+- `src/lib/server/repositories/change-store.test.ts:1381-1479`
+- `src/lib/server/repositories/change-store.test.ts:1481-1549`
+- `src/lib/server/repositories/change-store.test.ts:1551-1641`
+- `src/lib/server/repositories/gedcom-repository.ts:218-561`
+- `src/lib/server/db/schema/events.ts:76-77`
+- `src/lib/server/db/schema/media.ts:105-108`
+- `src/lib/server/db/schema/people.ts:109-112`
+- `src/lib/server/db/schema/unions.ts:83`
 - `src/lib/server/db/schema/evidence.ts:102-107`
+- `src/lib/server/db/schema/subtrees.ts:9-13`
 
 **Cause.** The person delete guards check only `person_names`, `union_partners` and `parent_child`.
 `events.entityId` and `media_links.entityId` have no foreign key, and `parent_child.unionId` is
@@ -472,11 +483,50 @@ cascaded `source_repositories` that break undo and audit consistency.
 **Fix.** Add in-batch existence and delete guards for `events`, `media_links`, the union references
 and the source and repository links, plus insert-side target checks.
 
+**Implemented** on `fix/audit-batch-d-changestore-guards` (2026-12-04). The commit now carries two
+sets of guards, and both end in the same refusal: the batch aborts, and `translateBatchError` turns
+the aborted guard into a `ConcurrencyConflictError` with reason `CONCURRENT_WRITE`, which the HTTP
+layer answers as 409.
+
+- **The pre-delete guards** sit in `guardedStatementsFor`, before the delete they protect, and
+  cover the relations whose foreign key would change the referencing row by itself: `ON DELETE
+  CASCADE` deletes it, `ON DELETE SET NULL` blanks its column, and both happen outside the logged
+  ops, so the inverse in the change log could not put the row back. A delete of a person is refused
+  while a `person_names`, `union_partners` or `parent_child` row still names it; a delete of a
+  partnership while a `parent_child.union_id` names it; a delete of a source or a repository while a
+  `source_repositories` row does.
+- **The post-write guards** sit in `referenceGuards`, after every write of the change, and cover
+  the relations the database does not police: `events.entity_id`, `media_links.entity_id`,
+  `media_links.fact_id` and `person_names.union_id` have no foreign key at all. A delete is refused
+  while a fact, a file pointer or a name still names the record, and a write is refused when the
+  record it names is missing or belongs to another tree. The write side covers `events`,
+  `media_links`, `parent_child.union_id`, `person_names.union_id` and `source_repositories`.
+- **A change that settles its own references still commits.** Because the post-write guards run
+  after the writes, a change that deletes a record and the rows naming it in the same batch is not
+  refused. An insert or update that keeps the reference it already had is skipped, because that
+  reference was checked when it was written.
+- **The checks are chunked** to stay under D1's cap of 100 bound parameters to a statement: 90 ids
+  for the guards that bind each id once, and 25 for the media entity check, which binds each id once
+  for every table the entity could be in.
+
+**Residual.**
+
+- **`subtree.root_person_id` is deliberately unguarded.** It has no foreign key to `individuals`
+  (`db/schema/subtrees.ts:9-13`), because person delete is a hard delete that an undo reverses with
+  the same id: a cascade or a `SET NULL` would change the row outside the logged ops, so the undo
+  would not bring the sub-tree back. A person who roots a sub-tree can therefore be deleted, and
+  the sub-tree keeps the id and reads as `isRootMissing` until an undo restores the person. Guarding
+  the reference would refuse a delete the undo can repair.
+- **A GEDCOM import does not pass through `ChangeStore` at all.** `GedcomRepository.writeImport`
+  (`gedcom-repository.ts:218-561`) writes the parsed file as one D1 batch, so none of these guards
+  apply to an import. That is by design: an import replaces a tree wholesale rather than editing
+  it, and it is serialised by the per-tree active-import lock from item 3 instead.
+
 **Checklist**
 
-- [ ] Add in-batch existence and delete guards for `events` and `media_links`
-- [ ] Add the same guards for the union references and the source and repository links
-- [ ] Add insert-side target checks
+- [x] Add in-batch existence and delete guards for `events` and `media_links`
+- [x] Add the same guards for the union references and the source and repository links
+- [x] Add insert-side target checks
 
 #### 10. Unclosed R2 streams on conditional responses and segmented export errors — [MEDIUM]
 

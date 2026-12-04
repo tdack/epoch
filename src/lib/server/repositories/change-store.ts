@@ -117,6 +117,12 @@ interface SubjectRef {
 /** Two bound values per record in each of the three tables, under D1's 100 per statement. */
 const DELETED_SUBJECTS_PER_GUARD = 15;
 
+/**
+ * Media entities guard checks individuals, unions, and sources in a single statement.
+ * Each entity id and treeId is bound 3 times (plus ids.length), so max 25 entities = 79 binds (< 100).
+ */
+const MEDIA_ENTITIES_PER_GUARD = 25;
+
 /** Each `TreeRows` key's table. */
 const TREE_ROW_TABLES: Record<keyof TreeRows, SQLiteTable> = {
 	individuals,
@@ -320,6 +326,7 @@ export class ChangeStore {
 			...applied.filter((op) => op.before !== null).map((op) => this.guard(op, input.treeId)),
 			...applied.flatMap((op) => this.guardedStatementsFor(op, input.treeId)),
 			...this.subjectGuards(applied, input.treeId),
+			...this.referenceGuards(applied, input.treeId),
 			...this.placeStatements(input.treeId, applied),
 			db.insert(changeLog).values({
 				id: changeId,
@@ -386,10 +393,27 @@ export class ChangeStore {
 
 	/**
 	 * An op's write, with the checks the version guards cannot make because they only see the rows
-	 * the change itself writes. Another editor may, between planning and writing:
+	 * the change itself writes.
+	 *
+	 * The delete guards cover the relations whose foreign key would change the referencing row by
+	 * itself: `ON DELETE CASCADE` deletes it and `ON DELETE SET NULL` blanks its column, both
+	 * outside the logged ops, so the inverse in the change log could not put the row back. Another
+	 * editor may, between planning and writing:
 	 * - attach a name, partnership or parent link to a person this change deletes, which the
 	 *   foreign keys would silently delete with them, past the change log;
+	 * - file a parent link under a partnership this change deletes, which `ON DELETE SET NULL` would
+	 *   blank past the change log;
+	 * - hold a `source_repositories` link to a source or a repository this change deletes, which
+	 *   `ON DELETE CASCADE` would take with it;
 	 * - add the link that, with this one, makes someone their own ancestor.
+	 *
+	 * Each guard runs before the delete it protects, because afterwards the foreign key has acted and
+	 * the referencing row is no longer there to be seen.
+	 *
+	 * `subtree.root_person_id` is deliberately not among them. It has no foreign key (see
+	 * `db/schema/subtrees.ts`), a person's delete is undoable and the undo restores the person under
+	 * the same id, so a sub-tree whose root is gone reads as `isRootMissing` and works again when
+	 * the undo lands. Guarding it would refuse a delete the undo can repair.
 	 */
 	private guardedStatementsFor(op: RowOp, treeId: string) {
 		const statement = this.statementFor(op, treeId);
@@ -401,6 +425,24 @@ export class ChangeStore {
 						or exists (select 1 from union_partners where person_id = ${op.id})
 						or exists (select 1 from parent_child where parent_id = ${op.id} or child_id = ${op.id})`
 				),
+				statement
+			];
+		}
+		if (op.table === 'unions' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from parent_child where union_id = ${op.id})`),
+				statement
+			];
+		}
+		if (op.table === 'sources' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from source_repositories where source_id = ${op.id})`),
+				statement
+			];
+		}
+		if (op.table === 'repositories' && op.after === null) {
+			return [
+				this.failIf(sql`exists (select 1 from source_repositories where repository_id = ${op.id})`),
 				statement
 			];
 		}
@@ -478,6 +520,226 @@ export class ChangeStore {
 			);
 		});
 		return [...remaining, ...missing];
+	}
+
+	/**
+	 * Guards for the relations the database does not police. `events.entity_id`,
+	 * `media_links.entity_id`, `media_links.fact_id` and `person_names.union_id` have no foreign key
+	 * at all, and `parent_child.union_id` has one that sets null rather than refusing, so nothing
+	 * stops a write naming a record that is gone, or a delete leaving a row pointing at nothing. Two
+	 * races are closed here:
+	 * - a delete refuses while a fact, a file pointer or a name still names the record, so the delete
+	 *   cannot orphan it;
+	 * - a write refuses when the record it names is missing, or belongs to another tree.
+	 *
+	 * These run after every write of the change, so the change's own moves and deletes are already
+	 * settled: a row still naming a deleted record is new, and a written row naming a missing
+	 * record has lost a race. A row that keeps the reference it already had was checked when it
+	 * was written, so it is not checked again.
+	 *
+	 * The ids are bound in chunks, because D1 allows 100 bound parameters to a statement. The media
+	 * entity check binds each id once for every table the entity could be in, so it chunks smaller.
+	 *
+	 * `subtree.root_person_id` is left unguarded on purpose, as in `guardedStatementsFor`.
+	 */
+	private referenceGuards(ops: RowOp[], treeId: string) {
+		const guards: SQL[] = [];
+
+		// 1. Delete-side guards (for unkeyed / non-FK relations)
+		const deletedPersonIds: string[] = [];
+		const deletedUnionIds: string[] = [];
+		const deletedSourceIds: string[] = [];
+		const deletedEventIds: string[] = [];
+
+		for (const op of ops) {
+			if (op.after !== null) continue;
+			if (op.table === 'individuals') deletedPersonIds.push(op.id);
+			else if (op.table === 'unions') deletedUnionIds.push(op.id);
+			else if (op.table === 'sources') deletedSourceIds.push(op.id);
+			else if (op.table === 'events') deletedEventIds.push(op.id);
+		}
+
+		if (deletedPersonIds.length > 0) {
+			for (const ids of chunkIds(deletedPersonIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				// Each guards.push entry is its own D1 statement via failIf (max 90 binds each, < 100 limit).
+				guards.push(
+					sql`exists (select 1 from events where entity_type = 'INDIVIDUAL' and entity_id in (${idList}))`,
+					sql`exists (select 1 from media_links where entity_id in (${idList}))`
+				);
+			}
+		}
+
+		if (deletedUnionIds.length > 0) {
+			for (const ids of chunkIds(deletedUnionIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`exists (select 1 from events where entity_type = 'FAMILY' and entity_id in (${idList}))`,
+					sql`exists (select 1 from media_links where entity_id in (${idList}))`,
+					sql`exists (select 1 from person_names where union_id in (${idList}))`
+				);
+			}
+		}
+
+		if (deletedSourceIds.length > 0) {
+			for (const ids of chunkIds(deletedSourceIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(sql`exists (select 1 from media_links where entity_id in (${idList}))`);
+			}
+		}
+
+		if (deletedEventIds.length > 0) {
+			for (const ids of chunkIds(deletedEventIds, 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(sql`exists (select 1 from media_links where fact_id in (${idList}))`);
+			}
+		}
+
+		// 2. Insert/update-side target existence checks
+		const namedPersonIds = new Set<string>();
+		const namedUnionIds = new Set<string>();
+		const namedSourceIds = new Set<string>();
+		const namedRepositoryIds = new Set<string>();
+		const namedFactIds = new Set<string>();
+		const mediaEntityIds = new Set<string>();
+
+		for (const op of ops) {
+			if (op.after === null) continue;
+			if (op.table === 'events') {
+				const { entityType, entityId } = op.after;
+				const before = op.before;
+				if (before === null || before.entityType !== entityType || before.entityId !== entityId) {
+					if (entityType === 'INDIVIDUAL') {
+						namedPersonIds.add(entityId);
+					} else if (entityType === 'FAMILY') {
+						namedUnionIds.add(entityId);
+					} else {
+						// An entity type the guard cannot resolve cannot be checked, so the write fails closed.
+						guards.push(sql`1 = 1`);
+					}
+				}
+			} else if (op.table === 'media_links') {
+				const { entityId, factId } = op.after;
+				const before = op.before;
+				if (before === null || before.entityId !== entityId) {
+					mediaEntityIds.add(entityId);
+				}
+				if (factId && (before === null || before.factId !== factId)) {
+					namedFactIds.add(factId);
+				}
+			} else if (op.table === 'parent_child') {
+				const { unionId } = op.after;
+				const before = op.before;
+				if (unionId && (before === null || before.unionId !== unionId)) {
+					namedUnionIds.add(unionId);
+				}
+			} else if (op.table === 'person_names') {
+				const { unionId } = op.after;
+				const before = op.before;
+				if (unionId && (before === null || before.unionId !== unionId)) {
+					namedUnionIds.add(unionId);
+				}
+			} else if (op.table === 'source_repositories') {
+				const { sourceId, repositoryId } = op.after;
+				const before = op.before;
+				if (before === null || before.sourceId !== sourceId) {
+					namedSourceIds.add(sourceId);
+				}
+				if (repositoryId && (before === null || before.repositoryId !== repositoryId)) {
+					namedRepositoryIds.add(repositoryId);
+				}
+			}
+		}
+
+		if (namedPersonIds.size > 0) {
+			for (const ids of chunkIds([...namedPersonIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from individuals where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedUnionIds.size > 0) {
+			for (const ids of chunkIds([...namedUnionIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from unions where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedSourceIds.size > 0) {
+			for (const ids of chunkIds([...namedSourceIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from sources where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedRepositoryIds.size > 0) {
+			for (const ids of chunkIds([...namedRepositoryIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from repositories where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (namedFactIds.size > 0) {
+			for (const ids of chunkIds([...namedFactIds], 90)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(select count(*) from events where id in (${idList}) and tree_id = ${treeId}) < ${ids.length}`
+				);
+			}
+		}
+
+		if (mediaEntityIds.size > 0) {
+			for (const ids of chunkIds([...mediaEntityIds], MEDIA_ENTITIES_PER_GUARD)) {
+				const idList = sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `
+				);
+				guards.push(
+					sql`(
+						(select count(*) from individuals where id in (${idList}) and tree_id = ${treeId}) +
+						(select count(*) from unions where id in (${idList}) and tree_id = ${treeId}) +
+						(select count(*) from sources where id in (${idList}) and tree_id = ${treeId})
+					) < ${ids.length}`
+				);
+			}
+		}
+
+		return guards.map((g) => this.failIf(g));
 	}
 
 	/**
