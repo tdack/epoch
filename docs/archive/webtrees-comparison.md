@@ -1,5 +1,9 @@
 # Epoch vs webtrees: feature gap analysis
 
+> Archived 2026-12-06. A snapshot of 2026-10-26: many gaps it lists have since closed (living rule,
+> recent-death window, reports, calendar, associations, maps, partnership event types, unconnected
+> people). Gaps still open are in [backlog.md](../backlog.md).
+
 - **Date:** 2026-10-26
 - **Epoch:** `main` at `d2a125b1`
 - **webtrees:** release 2.2.6. The inventory comes from `app/Module/*` (about 120 modules, not counting languages), `app/Http/RequestHandlers/*` (about 330 handlers) and `resources/views/admin/trees-{privacy,preferences}.phtml`. The behaviour claims were checked against the 2.2.6 source, including `Individual::isDead()`.

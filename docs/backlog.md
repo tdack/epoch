@@ -5,8 +5,7 @@ here; the reasons behind past decisions are in [decisions.md](./decisions.md) (o
 system is in [architecture.md](./architecture.md). Remove an item when it ships, and add an ADR (a file in `docs/adr/` and a row in decisions.md) if
 it changes a decision.
 
-Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
-[webtrees-comparison.md](./webtrees-comparison.md).
+Last reviewed: 2026-12-06.
 
 ## Part 1: Open fixes
 
@@ -14,7 +13,8 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 
 - **Relationships through a private ancestor are hidden** from a restricted viewer with no sign they
   exist, when private people are omitted. Decide whether that is the intended behaviour. (ADR-015)
-- **`confidential` imports as private but exports as `privacy`.** The word is not kept. (ADR-015)
+- **A 5.5.1 export writes `RESN confidential` as `RESN privacy`.** 5.5.1's `RESN` holds one value;
+  a 7.0 export keeps the word. (ADR-015)
 - **The living rule does not read relatives' dates** (webtrees' parent, partner, partnership,
   child and grandchild offsets). The `probably_dead_no_death` quality rule lists those people
   instead. Reading them in the predicate needs ADR-015's stored inputs. (ADR-015, amended 2026-10-26)
@@ -31,7 +31,7 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   (ADR-050, ADR-061)
 - **The change store does not guard a sub-tree's root.** `subtree.root_person_id` has no foreign
   key (ADR-062), and the delete guards the change store now carries for the tables that do have one
-  leave it alone on purpose ([security-audit.md](./security-audit.md) item 9): person delete is a
+  leave it alone on purpose: person delete is a
   hard delete that an undo reverses with the same id, so a cascade or a `SET NULL` would change the
   sub-tree outside the logged ops and the undo would not bring it back. Deleting the root of a
   sub-tree therefore leaves the sub-tree behind, reading as `isRootMissing` — the page says the
@@ -90,6 +90,16 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   `gedcom_extra` (`gedcom/name-value.ts`); an edit to any part writes the canonical form. (ADR-013)
 - **`events.notes` is still read once on export.** Drop the column in a later contract migration.
   (ADR-029)
+- **ADR-082's contract migrations are not done.** Reads still fall back to `coalesce(object_id, id)`
+  for files with no object (`media-repository.ts`); once every install has run
+  `db:backfill:media-objects`, make `object_id` NOT NULL, drop the fallback and rebuild
+  `media_items`/`media_links`. Notes and citations on a media object are still kept GEDCOM lines,
+  not rows. (ADR-082)
+- **Retire the GEDCOM import queue.** Imports moved to `GEDCOM_IMPORT_WORKFLOW`; the queue binding
+  and its consumer (`wrangler.jsonc`, `workers/entry.ts`, `workers/import-consumer.ts`) only drain old
+  messages. Remove them once a deploy has seen the queue empty. (ADR-074)
+- **Check `.gdz` on the real Workers runtime:** `DecompressionStream('deflate-raw')` and the
+  segmented export download are tested only under Miniflare. (ADR-074)
 - **A source or shared-note merge or delete is refused when what it moves besides citations and
   note uses (files, notes, tasks, repository links) passes 300 rows.** Citations and uses go in
   steps (`stepOps`); the rest does not. Step those too if a source ever carries that much. (ADR-028)
@@ -192,7 +202,7 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 - **More app-wide settings beyond colours and reduced motion.** Left out of the first settings page
   (ADR-054), because they touch many render sites. The date format is now per tree (ADR-079):
   - **Name display order** (given then surname, or surname first), including how the "née" line and
-    list sort labels read. `name-display.ts` is the start, but cards, lists, search results and the
+    list sort labels read. `displayNameWith` (`shared/name-types.ts`) is the start, but cards, lists, search results and the
     3D labels each format names themselves.
   - **Display-panel defaults** (siblings, step families, collateral depth), so the toolbar's
     "Display" settings start where a person likes them. Today they reset to the view's defaults.
@@ -224,10 +234,10 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   - Tiling a wall chart across A4 sheets, and a d'Aboville or Henry choice on the descendant chart.
   - The family book's name index sorts on the last word of the display name, which misfiles "Jr."
     and particles.
-  - **Records and statistics** (reports plan #11): oldest, youngest parent, longest partnership,
+  - **Records and statistics:** oldest, youngest parent, longest partnership,
     people per century and age at death, read through `ViewerScope`. The Overview's figures show
     only the oldest person today.
-  - **CSV for every tabular report** (reports plan #13): the calendar, place report and source usage
+  - **CSV for every tabular report:** the calendar, place report and source usage
     have one; the relatives list, Quality and Tasks do not. Built in the browser from what the page
     holds, as the others are.
 - **Flat tree poster follow-ups** (ADR-081):
@@ -270,14 +280,12 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   migration `0058` adds `dataset_result` and `idx_import_job_tree_active`, and a rollback drops
   neither. Reverting the per-tree import lock needs a forward migration that drops the index, and
   the column once the old code no longer reads it. The old code, run against the new schema,
-  answers 500 rather than 409 when an import races another. (ADR-074,
-  [security-audit.md](./security-audit.md) item 3)
+  answers 500 rather than 409 when an import races another. (ADR-074)
 - **A crashed synchronous import holds its tree for up to 15 minutes.** The lock expires with the
   job's heartbeat, and a request that dies leaves the row `running` with no further heartbeat, so
   the tree answers 409 to every new import until the 15 minutes pass. A `.ged` import beats only at
   its start and at its own write, so one that runs longer than that can be expired by a competing
-  start, and its own write is then refused. (ADR-074,
-  [security-audit.md](./security-audit.md) item 3)
+  start, and its own write is then refused. (ADR-074)
 - **Job UX for import and export:** progress, cancellation, diagnostics, downloadable reports and
   retained job history. Progress is a status poll today. (ADR-040)
 - **Preview counts for preserved structures outside events.** The preview counts the lines kept
@@ -285,7 +293,6 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   are not counted yet, so the preview under-reports them.
 - **Keep the original upload and its checksum** privately for recovery and audit, under a retention
   policy.
-- **Conformance corpus and a semantic diff report** between an import and its export.
 - **Preserved-source export profile** where valid, beside GEDCOM 7 and 5.5.1.
 - **Large-corpus performance targets** measured and documented for import, export and charts.
 - **Export UI for exporting tasks;** research tasks are Epoch's own and are not exported. (ADR-029)
@@ -309,6 +316,18 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 - **`HUSB` and `WIFE` `AGE` under family events** stay retained. Model them with the partnership
   details (ADR-051).
 
+### Records and editing (open gaps from the 2026-10-26 webtrees comparison)
+
+- **Duplicate sources, notes and repositories** as quality rules; people and partnerships have them.
+- **Repository merge.** People, partnerships, sources and notes merge; repositories do not.
+- **Reorder children by hand.** Children sort by birth, so undated children and twins cannot be ordered.
+- **Suggest the anchor's surname** when adding a child (the field starts empty).
+- **A read-only GEDCOM view** of a record for editors and above, from the export serialiser.
+- **Recent changes for contributors and viewers,** limited to records they may see. The change log
+  needs `record:edit` today.
+- **Privacy options webtrees has:** show a private person's name only, relationship-path privacy
+  (living relatives within N steps of the viewer's self-person), and per-fact-type restrictions.
+
 ### Collaboration and change control
 
 - **Contributor suggestions and pending changes,** with manager approval and rejection, and a
@@ -327,23 +346,14 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 
 ### Media and documents
 
-- **GEDZIP import and export with media (ADR-074, draft).** A `.gdz` today carries the dataset only,
-  both ways (ADR-036). Phase 1 replaces the import queue with a Workflow for the same >2 MB imports,
-  with an `import_job` table so a client can read status and failure. Phase 2 uploads a `.gdz` raw
-  into R2 and imports its media as detached files, with `media_items.gedcom_path`. Phase 3 exports
-  media as zip segments that the download streams in order. Phase 4 is the "Media records" item
-  below, so imported files attach to their owners.
-- **Media records.** `OBJE` is retained, not modelled: an import creates no file, so an `OBJE` under a
-  `SOUR` stays a kept line and is not linked to the files a source has in Epoch, and an export
-  writes no attached file (ADR-061). Model metadata, ownership, dates, notes, citations and links to
-  several records or facts.
+- **`.gdz` follow-ups** (ADR-074, ADR-082): a Playwright run that imports a `.gdz` with media and
+  exports it again; optional pre-signed R2 part URLs for uploads; a test for the media export caps
+  (`MEDIA_EXPORT_MAX_PEOPLE`, `MEDIA_EXPORT_MAX_FILES`); a file deleted mid-export leaves a `FILE`
+  line with no zip entry.
 - **Image dimensions and safe derivatives generated asynchronously,** idempotently.
 - **Galleries, record thumbnails, ordering, captions and download permissions.**
 - **Scanned documents** (certificates) with transcription and citation workflows.
-- **Retention and orphan cleanup for uploads and imports.** Exports are covered by the 24-hour
-  expiry and the `exports/` lifecycle rule (ADR-040). A manager can list and delete media objects
-  that no file row points at (ADR-050). Staged imports left by a crashed consumer are expired after a week by the `staging/` lifecycle rule (ADR-040).
-- **Checksums and a backup policy for R2.**
+- **A backup policy for R2.** Checksums are filled in by the scheduled handler (`fill-checksums.ts`).
 - **Move legacy media keys, if they are ever to change.** Legacy keys (`media/<treeId>/<entityId>/<file>`)
   are still read and are not moved; new uploads use `media/<treeId>/<mediaId>.<ext>` (ADR-050). Any
   move needs an inventory of ownership, checksum, MIME type and dangling links first.
@@ -371,6 +381,9 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
 
 ### Operations
 
+- **Per-tree read loops.** `TreeService.selfPersonNames` and `homePersonNames` read once per tree the
+  user belongs to; the 2026-12-02 audit found the same pattern in member-service, the tree settings
+  page and place matching. Batch them if a user's tree count grows.
 - **D1 recovery runbook** (Time Travel, tested exports) and a documented, rehearsed restore of D1
   and the required R2 assets. `wrangler d1 export` refuses the database, which holds the FTS5 name
   index (migration 0029, ADR-049). The runbook needs a script that drops `name_fts` and
@@ -378,8 +391,7 @@ Last reviewed: 2026-10-26. The comparison with webtrees 2.2.6 is in
   `drizzle/0029_name_fts.sql`. Time Travel is not affected.
 - **Job dashboards, structured privacy-safe logs, and storage and cost metrics.**
 - **Development, staging and production configuration separation,** reproducible provisioning.
-- **A tree on its own subdomain: the rest after phase 1** (ADR-057,
-  [proposal-tree-subdomains.md](./proposal-tree-subdomains.md)).
+- **A tree on its own subdomain: the rest** (ADR-057).
   - **Short addresses** (`dacks.example.com/people/x`).
   - **Whether the app host should redirect a flagged tree to its subdomain.**
 

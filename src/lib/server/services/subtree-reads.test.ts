@@ -1,5 +1,5 @@
 /**
- * Scoped reads for an active sub-tree (docs/proposal-subtrees.md, "What the lens scopes"), over a
+ * Scoped reads for an active sub-tree (ADR-062), over a
  * real database. Each read is compared with and without the lens on one fixture, so the counts, the
  * page fill and `hasMore` are shown to be computed in scope rather than filtered afterwards.
  */

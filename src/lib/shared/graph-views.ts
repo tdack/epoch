@@ -52,7 +52,7 @@ export interface TreeSummaryDto {
 	};
 	/** The person the tree opens on when nobody has chosen one; null for an empty tree. */
 	defaultFocusPersonId: string | null;
-	/** The sub-trees the viewer may open, in `position` order (docs/proposal-subtrees.md). */
+	/** The sub-trees the viewer may open, in `position` order (ADR-062). */
 	subtrees: SubtreeSummaryDto[];
 	/** The sub-tree the address named (`<tree>~<subtree>`), or null for the whole tree. */
 	subtree: ActiveSubtreeDto | null;

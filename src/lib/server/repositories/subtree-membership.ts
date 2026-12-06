@@ -1,5 +1,5 @@
 /**
- * Who is in a sub-tree rooted at one person (docs/proposal-subtrees.md), as a SQL predicate in the
+ * Who is in a sub-tree rooted at one person (ADR-062), as a SQL predicate in the
  * style of `visibility.ts`: it sits beside `tree_id` and is ANDed with `andVisible`, so totals,
  * `hasMore`, page fill and ordering are all computed in scope, never by filtering a finished page.
  *

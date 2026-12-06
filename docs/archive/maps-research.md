@@ -1,5 +1,7 @@
 # Maps and geocoding: OpenStreetMap and Leaflet research
 
+> Archived 2026-12-06. The outcome is ADR-078; open map items are in [backlog.md](../backlog.md).
+
 - **Date:** 2026-10-26
 - **Scope:** Research only. No code, ADR or backlog change. It answers webtrees-comparison.md 1.9
   ("Places have no hierarchy or map") and the backlog's "Places and maps" section.

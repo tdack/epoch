@@ -4,8 +4,8 @@
  *
  * `KNOWN_GAPS` is the list of what does not hold yet. Each entry is exact in both directions: a
  * problem the entry does not name fails the suite, and so does an entry that names a problem which
- * has gone, so a fix that lands turns its entry red until the entry is deleted. The `task` is the
- * `docs/gedcom7-gdz-plan.md` task that closes the gap.
+ * has gone, so a fix that lands turns its entry red until the entry is deleted. The `task` names
+ * the plan task that closes the gap (the GEDCOM 7 plan is done and archived; it is in git history).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

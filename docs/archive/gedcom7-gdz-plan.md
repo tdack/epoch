@@ -1,5 +1,8 @@
 # GEDCOM 7 alignment and GEDZIP media: phased plan
 
+> Archived 2026-12-06. Phases 0 to 4 are built (ADR-074, ADR-082); what was left of Phase 5 is in
+> [backlog.md](../backlog.md).
+
 Drafted 2026-10-31. This plan delivers two backlog items: "GEDZIP import and export with media"
 (ADR-074, draft) and "Media records" (`OBJE`). It also closes the 7.0 gaps that ADR-036 left open on
 purpose. Work is done by subagents. An orchestrator (Opus, in the main session) runs them, reviews

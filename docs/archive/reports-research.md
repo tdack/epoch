@@ -1,5 +1,8 @@
 # Reports and printing: research
 
+> Archived 2026-12-06. The outcome is ADR-080 and ADR-081; open report items are in
+> [backlog.md](../backlog.md).
+
 - **Date:** 2026-10-26
 - **Scope:** Research only. No code, ADR or backlog change. It expands webtrees-comparison.md 1.4
   ("No reports, and no print styles") and the backlog line "Printable reports: family group,

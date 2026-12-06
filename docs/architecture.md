@@ -28,9 +28,9 @@ A collaborator can safely create and understand a tree containing:
 ### Scope boundaries
 
 Out of scope: DNA matching, automated record hints, native mobile apps, public social networking,
-webtrees plugin compatibility and exact parity with every GEDCOM extension. Localization and
-theming are deferred. Maps, galleries and certificate/document workflows are lower priority than
-the relationship core.
+webtrees plugin compatibility and exact parity with every GEDCOM extension. Localization is
+deferred. Galleries and certificate/document workflows are lower priority than the relationship
+core.
 
 ## Stack
 
@@ -39,15 +39,18 @@ Svelte 5 / SvelteKit 3 on Cloudflare Workers, with D1 (Drizzle ORM), R2, Queues 
 | Resource | Binding | Use |
 |---|---|---|
 | D1 | `DB` | Normalized genealogy, permissions, citations, change log, jobs |
-| R2 | `MEDIA_BUCKET` | Private media files (`media/<treeId>/<mediaId>.<ext>`; legacy `media/<treeId>/<entityId>/<file>` keys are still read), GEDCOM staging (`staging/` prefix; an object a crashed consumer left behind is expired after 7 days by a lifecycle rule the setup tool writes), exports (`exports/` prefix, 24-hour expiry) |
-| Queue | `GEDCOM_IMPORT_QUEUE` | Large or retryable GEDCOM imports |
-| Workflow | `GedcomExportWorkflow` | Exports above 5,000 people ([ADR-040](./adr/ADR-040.md)) |
+| R2 | `MEDIA_BUCKET` | Media files (`media/<treeId>/<mediaId>.<ext>`; legacy `media/<treeId>/<entityId>/<file>` keys are still read), profile pictures (`avatars/<userId>`), GEDCOM and resumable-upload staging (`staging/`, `staging/uploads/`), exports (`exports/`). Lifecycle rules written by setup are the garbage collector for `staging/` and `exports/` ([development.md](./development.md#storage-cleanup)) |
+| Workflow | `GEDCOM_IMPORT_WORKFLOW` | Imports above the synchronous size limit, and `.gdz` archives sent as resumable uploads ([ADR-074](./adr/ADR-074.md)) |
+| Workflow | `GEDCOM_EXPORT_WORKFLOW` | Exports above 5,000 people, and every export that includes media files ([ADR-040](./adr/ADR-040.md)) |
+| Workflow | `PLACE_MATCH_WORKFLOW` | Background geocoding of a tree's unlocated places ([ADR-078](./adr/ADR-078.md)) |
+| Queue | `GEDCOM_IMPORT_QUEUE` | Legacy: its consumer only drains import messages queued before imports moved to the workflow; nothing new is sent |
 | Rate limit | `UPLOAD_RATE_LIMIT`, `IMPORT_RATE_LIMIT`, `CSP_REPORT_RATE_LIMIT`, `PUBLIC_READ_RATE_LIMIT` | Workers Rate Limiting counters for `/api/uploads`, `/api/import`, `/api/csp-report` and every anonymous read of the public tree, per address ([ADR-066](./adr/ADR-066.md)) |
+| Email | `EMAIL` | Invitation and farewell mail; without `EPOCH_EMAIL_SENDER` invitations are saved but not sent ([ADR-031](./adr/ADR-031.md)) |
+| Cron | `triggers.crons` | Hourly: closes abandoned upload sessions and fills missing media checksums, one bounded batch per run (`workers/entry.ts`) |
 | Cloudflare Access | n/a | Authenticated identity; the Worker validates the JWT (issuer, audience, rotating JWKS) |
 
-Queues and Workflows are reserved for large or retryable import, export and media jobs. Durable
-Objects are deferred until a demonstrated coordination need exists: D1 transactions and optimistic
-concurrency ([ADR-005](./adr/ADR-005.md)) are enough for the collaborative editor.
+Durable Objects are deferred until a demonstrated coordination need exists: D1 batches and
+optimistic concurrency ([ADR-005](./adr/ADR-005.md)) are enough for the collaborative editor.
 
 Constraints that are easy to break:
 
@@ -56,7 +59,7 @@ Constraints that are easy to break:
    `workers/entry.ts` positionally in the deploy and preview scripts.
 2. Keep the custom entry at `workers/entry.ts`, outside `src/`. It imports a file that only exists
    after `vite build`; under `src/` it would break a fresh-clone typecheck.
-3. Use `nodeLinker: node-modules`, never Plug'n'Play.
+3. Install with npm into `node_modules`, never Yarn Plug'n'Play.
 4. Migrations are backwards compatible (expand-and-contract). `wrangler rollback` restores code,
    never schema.
 
@@ -65,8 +68,8 @@ Constraints that are easy to break:
 Routes never touch the database directly ([ADR-006](./adr/ADR-006.md)):
 
 1. **Domain** (`src/lib/server/domain/`): pure models, command interfaces, typed errors
-   (`DomainError`, `UnauthorizedError`, `NotFoundError`, `ConcurrencyConflictError`,
-   `ValidationError`) and business invariants.
+   (`errors.ts`, each mapped to an HTTP status and the `{ error, code }` body of
+   [ADR-060](./adr/ADR-060.md)) and business invariants.
 2. **Persistence** (`src/lib/server/repositories/`): D1 implementations with optimistic concurrency
    (`version` columns) and audit metadata.
 3. **Service** (`src/lib/server/services/`): coordinate domain commands, enforce tree
@@ -96,41 +99,46 @@ share that button and link to the log filtered to their record ([ADR-068](./adr/
 ## Data model
 
 The neutral model is the single source of truth; the gendered `families`/`family_children` tables
-are gone.
+are gone. Table names are the schema's (`src/lib/server/db/schema/`).
 
-- `person`: identity container, privacy and living-state inputs, record metadata.
-- `person_name`: multiple names with types, components and a preferred display name ([ADR-013](./adr/ADR-013.md)).
-  `person_names`, `union_partners` and `source_repositories` also carry a denormalised `tree_id`
-  (migration 0036, NOT NULL since 0037) that `ChangeStore` stamps on insert and scopes updates and deletes by; it is not
-  part of the logged row image, so inverses logged before it still match.
-- `union`: a partnership episode, never inferred to mean marriage.
-- `union_partner`: ordered participants with neutral roles. GEDCOM spouse-role metadata is an
-  interchange concern.
+- `individuals`: identity container, privacy override (`auto`/`public`/`private`), `created_by`,
+  record metadata. Imported people keep `<treeId>:<XREF>` as their id; people created in Epoch get a
+  UUID ([ADR-002](./adr/ADR-002.md)).
+- `person_names`: multiple names with types, components and one preferred name, mirrored on
+  `individuals.given_name`/`surname` ([ADR-013](./adr/ADR-013.md)).
+- `unions`: a partnership episode, never inferred to mean marriage.
+- `union_partners`: ordered participants with neutral roles. The GEDCOM `HUSB`/`WIFE` role is kept
+  in `gedcom_role` as interchange metadata only.
 - `parent_child`: a direct assertion between two people with a type (`biological`, `adoptive`,
-  `foster`, `guardian`, `unknown/other`), optional union context, status, dates, notes and evidence.
-- `event`: typed, repeatable facts for a person or union. A fact also carries its address (with the
-  file's own layout), `TYPE`, agency, religion, phone, email, fax and web values, coordinates, and the
-  place's other sub-lines, each in a nullable column, so the fact editor can show and edit them
-  ([ADR-051](./adr/ADR-051.md)). Any other line under a fact is kept verbatim and shown read-only.
-- `media_items`: a stored file. Ownership is the row's `entity_id`, which names a person, a
-  partnership or a source, or is null for a detached file ([ADR-061](./adr/ADR-061.md)). The R2 key names the file, not its owner, so attaching,
-  detaching and moving are row updates that never touch the bytes ([ADR-050](./adr/ADR-050.md)). The Files manager (upload, attach, move) and the source page both put a file on a source, and a move may land on a person or a source ([ADR-061](./adr/ADR-061.md)).
-- `subtree`: a named lens on a tree, rooted at one person ([ADR-062](./adr/ADR-062.md)). It holds `root_person_id` with
-  no foreign key, so an undo of a person delete brings the sub-tree back. Membership is not stored:
-  the root, its descendants through `parent_child` of any type whose status is not `disputed`, and
-  their partners are computed by `inSubtree` in `subtree-membership.ts`. Unique on `(tree_id, slug)`.
-- `users`: one row per signed-in person, keyed by Access's stable `sub`. Beyond `email` and `name`
-  it holds `avatar_key`, the R2 key of the profile picture (`avatars/<user id>`), null for initials
-  ([ADR-070](./adr/ADR-070.md)). The row outlives leaving Epoch so the audit log still names the person.
-- `date_value`: the original GEDCOM text plus parsed lower and upper bounds, precision, calendar
-  and qualifier. It never turns `1900` or `ABT 1900` into a fabricated exact day ([ADR-004](./adr/ADR-004.md)).
+  `foster`, `guardian`, `unknown`), optional union context, status (`active`, `ended`, `disputed`),
+  dates, notes and evidence.
+- `events`: typed, repeatable facts for a person or union. Each fact's details (address, `TYPE`,
+  agency, religion, contact values, coordinates, place sub-lines) have nullable columns; any other
+  line under a fact is kept verbatim in `gedcom_extra` and shown read-only ([ADR-051](./adr/ADR-051.md)).
+- Dates are columns, not a table: `date_raw` (the original text, never rewritten) plus parsed lower
+  and upper bounds, precision, calendar and qualifier, on `events`, `person_names` and `citations`.
+  `1900` and `ABT 1900` are never turned into a fabricated exact day ([ADR-004](./adr/ADR-004.md)).
+- `person_names`, `union_partners` and `source_repositories` carry a denormalised `tree_id` that
+  `ChangeStore` stamps on insert and scopes writes by. It is kept out of logged row images, so
+  inverses logged before the column existed still match.
+- Media ([ADR-082](./adr/ADR-082.md)): `media_object` is the GEDCOM `OBJE` record (privacy, extra
+  lines); `media_items` are its files, one R2 object each; `media_links` attach a file to a person,
+  partnership or source, optionally under one fact. A file with no link is detached. The R2 key names
+  the file, not its owner, so attaching and moving never touch the bytes ([ADR-050](./adr/ADR-050.md),
+  [ADR-061](./adr/ADR-061.md)).
+- `subtree`: a named lens on a tree, rooted at one person ([ADR-062](./adr/ADR-062.md)). It holds
+  `root_person_id` with no foreign key, so an undo of a person delete brings the sub-tree back.
+  Membership is computed, not stored (`inSubtree`, `subtree-membership.ts`): the root, descendants
+  through any `parent_child` link that is not `disputed`, and their partners.
+- `users`: one row per signed-in person, keyed by Access's stable `sub`, with `avatar_key` for the
+  profile picture ([ADR-070](./adr/ADR-070.md)). The row outlives leaving Epoch so the audit log
+  still names the person.
 - Evidence: sources, repositories, citations, shared notes and research tasks are records
   ([ADR-028](./adr/ADR-028.md), [ADR-029](./adr/ADR-029.md)).
-- Places: records derived from each fact's text, with rename and merge; the literal place text on
-  an event is never overwritten ([ADR-018](./adr/ADR-018.md), [ADR-019](./adr/ADR-019.md)). A place
-  may have a location, a command-written `place_locations` record seeded from the file's `MAP` or
-  found through the Photon geocoder via a caching Worker proxy; maps use Leaflet and OSM tiles
-  ([ADR-078](./adr/ADR-078.md)).
+- Places: `places` records derived from each fact's text, with rename and merge; the literal place
+  text on a fact is never overwritten ([ADR-019](./adr/ADR-019.md)). A place may have a
+  `place_locations` row, seeded from the file's `MAP` or found through Photon via a caching Worker
+  proxy ([ADR-078](./adr/ADR-078.md)).
 
 Step relationships are derived from a parent's union; widowhood from partner death and union
 history. Death never deletes or rewrites a union. Multiple unions between the same people stay
@@ -223,7 +231,7 @@ flowchart TB
     subgraph worker["Cloudflare Worker — workers/entry.ts"]
         direction TB
         hooks["SvelteKit hooks<br/>JWT check: issuer, audience, JWKS<br/>upsert user by sub"]
-        rl[[Rate limits<br/>upload · import · CSP report]]
+        rl[[Rate limits<br/>upload · import · CSP report · public read]]
 
         subgraph layers["Layers: each calls only the one below"]
             direction TB
@@ -234,13 +242,12 @@ flowchart TB
             domain["Domain<br/>pure models · invariants · typed errors"]
         end
 
-        consumer["Queue consumer<br/>GEDCOM import"]
-        wf["GedcomExportWorkflow<br/>large exports"]
+        wf["Workflows<br/>GEDCOM import · export · place match"]
+        cron["Cron<br/>upload sweep · checksums"]
     end
 
     d1[(D1 · DB<br/>person, person_name, union,<br/>parent_child, event, date_value,<br/>roles, citations, change log, jobs)]
     r2[(R2 · MEDIA_BUCKET<br/>media/ · staging/ · exports/)]
-    q>Queue<br/>GEDCOM_IMPORT_QUEUE]
     mail[/Email · EMAIL<br/>invitations/]
 
     user -- "sign-in" --> access --> hooks
@@ -253,8 +260,8 @@ flowchart TB
     repos -.-> domain
     repos --> d1
     services --> r2
-    services -- "large or retryable import" --> q --> consumer --> services
-    services -- "export above 5,000 people" --> wf --> services
+    services -- "large import · export · place match" --> wf --> services
+    cron --> r2
     services --> mail
 ```
 

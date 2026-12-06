@@ -2,6 +2,9 @@
 
 Date: 2026-12-02.
 
+**Archived 2026-12-06:** all thirteen items are fixed on `main` (the `fix/audit-batch-*` merges).
+Open residuals are in [backlog.md](../backlog.md).
+
 ## Scope
 
 This document is the remediation reference for the static audit of Epoch carried out on 2 December
@@ -14,10 +17,10 @@ running deployment, and it did not audit the Cloudflare Access policy, the D1 ro
 the R2 buckets. Where the audit sampled rather than swept, the item says so.
 
 The layering and the trust boundaries these findings sit in are described in
-[architecture.md](./architecture.md). Each item carries its own checklist here, so the list can be
-worked through without a second tracker; when an item is also carried in [backlog.md](./backlog.md),
+[architecture.md](../architecture.md). Each item carries its own checklist here, so the list can be
+worked through without a second tracker; when an item is also carried in [backlog.md](../backlog.md),
 mark it off in both. If the list empties, delete this document and its row in
-[index.md](./index.md).
+[index.md](../index.md).
 
 ## Architecture and trust boundaries
 
@@ -26,9 +29,9 @@ mark it off in both. If the list empties, delete this document and its row in
 | Worker entry point | `workers/entry.ts` | The SvelteKit fetch handler, the import queue consumer, the scheduled handler, and the Workflow classes (`GedcomExportWorkflow`, `GedcomImportWorkflow`, `PlaceMatchWorkflow`). |
 | Authentication | `src/hooks.server.ts`, `src/lib/server/auth/access.ts` | The Cloudflare Access JWT (issuer, audience, rotating JWKS), the user upsert by the stable `sub`, and the local development bypass. |
 | Authorization | `src/lib/server/services/tree-access.ts`, `src/lib/server/http/handler.ts`, `src/lib/server/auth/authorization.ts` | `requireTreeAction`, `requireTreeScope`, `treeHandler`, `apiHandler` and `isActionAllowed`. Every endpoint denies by default. |
-| Data layers | D1 (`DB`), R2 (`MEDIA_BUCKET`), Queues (`GEDCOM_IMPORT_QUEUE`), Workflows | The normalised genealogy graph, the private media bytes, the large or retryable imports, and the exports above 5,000 people ([ADR-040](./adr/ADR-040.md)). |
+| Data layers | D1 (`DB`), R2 (`MEDIA_BUCKET`), Queues (`GEDCOM_IMPORT_QUEUE`), Workflows | The normalised genealogy graph, the private media bytes, the large or retryable imports, and the exports above 5,000 people ([ADR-040](../adr/ADR-040.md)). |
 | Mutation path | `src/lib/server/repositories/change-store.ts` | The one mutation runner: optimistic concurrency on the `version` columns, the in-batch guards, and the append-only change log with undo. |
-| Public read | `src/lib/server/auth/public-routes.ts` | The one public tree ([ADR-041](./adr/ADR-041.md)): `publicReadAccess` decides who may read without signing in, and the Turnstile pass at `/verify` gates it. |
+| Public read | `src/lib/server/auth/public-routes.ts` | The one public tree ([ADR-041](../adr/ADR-041.md)): `publicReadAccess` decides who may read without signing in, and the Turnstile pass at `/verify` gates it. |
 
 ## Prioritised remediation items
 
@@ -170,7 +173,7 @@ the workflow and the synchronous imports.
 - `wrangler rollback` restores the code, not the schema. Migration `0058` adds `dataset_result` and
   `idx_import_job_tree_active`, and a rollback drops neither. Reverting this work needs a forward
   migration that drops the index, and then the column once the old code no longer reads it
-  ([development.md](./development.md), "Database and migrations").
+  ([development.md](../development.md), "Database and migrations").
 - Old code running against the new schema does not know the index: its `import_job` insert carries
   no stale-row cleanup and does not catch the unique-constraint failure, so an import that races
   another returns 500 instead of 409.
@@ -306,7 +309,7 @@ assembles the object after the head but before the discard, the discard closes t
 `aborted` and the object can no longer be aborted, so it is left at
 `staging/uploads/<treeId>/<sessionId>` under an aborted session and both callers fail. The
 `staging/` lifecycle rule removes the object after seven days
-([development.md](./development.md), "Storage cleanup").
+([development.md](../development.md), "Storage cleanup").
 
 **Checklist**
 
@@ -684,7 +687,7 @@ the option now says so.
   `src/lib/server/services/member-service.ts:90-106, 226-248`,
   `src/routes/trees/[id]/settings/+page.server.ts:33-45`,
   `src/lib/server/services/place-match-service.ts:226-241`.
-- **Full-tree loads,** bounded by [ADR-040](./adr/ADR-040.md)'s 5,000-person threshold:
+- **Full-tree loads,** bounded by [ADR-040](../adr/ADR-040.md)'s 5,000-person threshold:
   `src/lib/server/repositories/change-store.ts:234-238`,
   `src/lib/server/repositories/gedcom-repository.ts:491-580`,
   `src/lib/server/repositories/genealogy-repository.ts:25-48`.

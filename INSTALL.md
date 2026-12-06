@@ -50,13 +50,9 @@ In a deployment, sign-in comes from Cloudflare Access. Locally, `.dev.vars` sets
 in for the install owner. To act as someone else, send the `x-dev-user-sub`, `x-dev-user-email` and
 `x-dev-user-name` headers; that person must be invited to a tree first, as in a real install.
 
-The bypass only applies when the flag is set and the app runs from the dev server (`npm run dev`).
-The gate is compiled in: `vite.config.ts` defines `__EPOCH_DEV_SERVER__` as true only when the
-command run was `vite dev` (or Vitest), and false for every `vite build`, so a built bundle ignores
-the flag whatever `NODE_ENV` says. The flag is read from both the build-time env and the Worker
-binding; that fallback is deliberate, because the dev server and the Playwright run take the flag
-from `.dev.vars` through it, and it is inert in a build. **Never set it in a deployed
-environment.** `.dev.vars` is git-ignored.
+The bypass only applies when the flag is set and the app runs from the dev server (`npm run dev`);
+it is compiled out of every build ([development.md](./docs/development.md#identity-and-sign-in)).
+**Never set it in a deployed environment.** `.dev.vars` is git-ignored.
 
 ## Installing into Cloudflare
 
@@ -164,6 +160,20 @@ tree's subdomain on from its rename dialog. The command needs `dns.write` and
 Running it again changes only what has drifted. `./setup teardown` removes the record, the routes
 this install made and the Access destination.
 
+### A public tree, and Turnstile
+
+A manager can make one tree, or a sub-tree, readable without signing in. To stop bots scraping it,
+add a [Turnstile](https://developers.cloudflare.com/turnstile/) widget for your host and set its keys
+as Worker secrets:
+
+```sh
+npx wrangler secret put TURNSTILE_SITE_KEY -c wrangler.deploy.jsonc
+npx wrangler secret put TURNSTILE_SECRET -c wrangler.deploy.jsonc
+```
+
+With the site key set, an anonymous reader solves one challenge for a day-long pass. A site key
+without the secret refuses every anonymous reader rather than serving the tree unguarded.
+
 ### Who can get in
 
 Letting someone through Cloudflare Access is not enough on its own. Epoch then admits only the
@@ -182,16 +192,3 @@ and an install owner recorded in the database. Use a lower-case email address:
 ```bash
 npx wrangler d1 execute epoch-genealogy-db --remote --command "INSERT INTO install_meta (install_id, owner_email, created_at) VALUES ('$(uuidgen | tr A-Z a-z)', 'you@example.com', unixepoch())"
 ```
-
-### Moving from whole-site Access
-
-If an older install has the whole site behind Access plus a Bypass application:
-
-1. Deploy the current version first; it works under the old arrangement too.
-2. **Change the existing Access application's path to `/login`** rather than creating a new one,
-   so its audience tag and the `CF_ACCESS_AUD` secret stay the same. If you do create a new one,
-   update the secret to its audience tag.
-3. Delete the Bypass application.
-
-Then check that signing in returns you to the page you asked for.
-

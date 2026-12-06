@@ -50,32 +50,17 @@ supported structure without loss; unsupported imported structures are retained f
 `shared/` never import `components/`; every edit goes through the mutation runner. Read
 `docs/architecture.md` (layering, resources, data model) before changing a layer boundary.
 
-**Data model** (the neutral model is the single source of truth; the gendered
-legacy `families`/`family_children` tables have been expunged):
-
-- `person` — identity container, privacy/living-state inputs, record metadata.
-- `person_name` — multiple names, types, components, preferred display name.
-- `union` — a partnership/family episode, never inferred to mean marriage.
-- `union_partner` — ordered participants with neutral roles; GEDCOM spouse-role metadata is an
-  interchange concern.
-- `parent_child` — a direct assertion between two people with type (`biological`, `adoptive`,
-  `foster`, `guardian`, `unknown/other`), optional union context, status, dates, notes, evidence.
-- `event` — typed, repeatable facts for a person or union.
-- `date_value` — original GEDCOM text plus parsed lower/upper bounds, precision, calendar, and
-  qualifier; never converts `1900` or `ABT 1900` into a fabricated exact day.
-
-Step relationships are derived from a parent's union; widowhood from partner death and union
-history. Death never deletes or rewrites a union. Multiple unions between the same people remain
-distinct.
+**Data model:** the neutral model in `docs/architecture.md` is the single source of truth. The
+invariants agents most often break: a `unions` row is a partnership, never assumed to be a marriage;
+each `parent_child` row is one typed assertion between two people; step relationships and widowhood
+are derived, never stored; death never deletes or rewrites a union; a date keeps its original text
+and never becomes a fabricated exact day (`ABT 1900` stays a range).
 
 **Authorization**: Cloudflare Access JWT validated at the Worker (issuer, audience, rotating JWKS),
 users upserted by stable `sub`. Tree roles (`owner` > `manager` > `editor` > `contributor` >
 `viewer`) gate actions via `isActionAllowed`; every endpoint denies by default.
 
-
-## Important Notes
-
-These are the highest-value things to remember and are all established in the plan:
+## Build gotchas
 
 1. **Do not point `wrangler.jsonc`'s `main` at the custom Worker entry.** The adapter reads that
    field and overwrites whatever it names with the plain generated fetch handler on every build.
@@ -83,8 +68,8 @@ These are the highest-value things to remember and are all established in the pl
    scripts.
 2. **Keep the custom entry at `workers/entry.ts`, outside `src/`.** It imports a file that only
    exists after `vite build` runs; under `src/` it would break a fresh-clone typecheck.
-3. **Use `nodeLinker: node-modules`, never Plug'n'Play.** PnP breaks Vite, Wrangler, and several
-   tools in this stack.
+3. **Install with npm into `node_modules`, never Yarn Plug'n'Play.** PnP breaks Vite, Wrangler, and
+   several tools in this stack.
 
 ## Conventions
 
@@ -93,7 +78,7 @@ These are the highest-value things to remember and are all established in the pl
 - **Types are the documentation.** TSDoc (not JSDoc) only where it adds something the type cannot
   say (units, ranges, idempotency, cost).
 - **No TypeScript `enum`.** Use `as const` objects with derived union types. Names carry their units
-  (`SESSION_TTL_SECONDS`, `MAX_PLUGIN_BUNDLE_BYTES`).
+  (`UPLOAD_SESSION_TTL_SECONDS`, `CHECKSUM_FILL_BATCH_BYTES`).
 - **Every boolean starts with one of:** `is has should can did will was are allow needs`. Enforced
   by `@typescript-eslint/naming-convention` (type-aware, in `eslint.config.js`) for variables,
   parameters and declared properties; object-literal options of platform APIs are exempt. It cannot
@@ -108,7 +93,7 @@ These are the highest-value things to remember and are all established in the pl
 - **Svelte components:** declare a `Props` interface with TSDoc per prop, destructure from
   `$props()`. No reaching into globals/stores not received.
 
-## Commands
+## Migrations
 
 Migrations must be **backwards compatible** (expand-and-contract): adding a nullable/defaulted
 column in its own migration deployed before code reads it; removing means stop reading, then drop

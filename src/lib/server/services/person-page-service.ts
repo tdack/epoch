@@ -63,7 +63,7 @@ import { loadNoteDtos, notesOf } from './note-dto';
 import { TaskReadService } from './task-read-service';
 import { requireTreeScope, type ViewerScope } from './tree-access';
 
-/** How many changes the page lists; the full history is Phase 4's change view. */
+/** How many changes the page lists; the full history is the audit log (ADR-068). */
 export const RECENT_CHANGES_SHOWN = 15;
 
 /** A history row as the page lists it, with whether this viewer may undo it (ADR-068). */

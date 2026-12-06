@@ -14,5 +14,5 @@ ones. `cf builds triggers list` is assumed to print a list of these.
 `dns-records-list.json`, `workers-routes-list.json` and `workers-domains-list.json`, for
 `./setup subdomains`, are synthesized from the API reference (`GET /zones/{id}/dns_records`,
 `GET /zones/{id}/workers/routes`, `GET /accounts/{id}/workers/domains`), shaped like the worked
-example in `docs/proposal-tree-subdomains.md`: a website on `www` and a demo on `demo` as Custom
+example that informed ADR-057 (`docs/adr/ADR-057.md`): a website on `www` and a demo on `demo` as Custom
 Domains, and the Email Sending records, which are DNS-only.

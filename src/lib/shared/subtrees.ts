@@ -1,5 +1,5 @@
 /**
- * Sub-trees (docs/proposal-subtrees.md): a named lens on a tree, rooted at one person. The server
+ * Sub-trees (ADR-062): a named lens on a tree, rooted at one person. The server
  * and the screens share these shapes.
  */
 

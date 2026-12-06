@@ -51,7 +51,8 @@ data. Epoch is inspired by webtrees' capabilities, not its screens.
 - **Shared notes**, and where each one is used.
 - **Research tasks** with filters.
 - A **data-quality report** that flags likely mistakes, with dismissals.
-- **Media** attached to people, kept private in your own storage.
+- **Media** attached to people, partnerships and sources, kept private in your own
+  storage, with a **Files** manager for uploading, attaching and moving them.
 
 ### Places and maps
 
@@ -111,8 +112,10 @@ data. Epoch is inspired by webtrees' capabilities, not its screens.
 - **Merge duplicate partnerships** already in a tree from a partnership's menu, or **Merge…** in the
   person drawer. The dialog lists what moves or goes and asks you to choose where the facts differ.
   Merges can be undone.
-- Export writes the tree back out, including structures Epoch does not yet show, which are kept
-  from the import rather than discarded. Merged families keep their original ids.
+- Export writes the tree back out as GEDCOM 7.0 (or 5.5.1), including structures Epoch does not yet
+  show, which are kept from the import rather than discarded. Merged families keep their original ids.
+- **GEDZIP** (`.gdz`) import and export carries the media files with the tree. Large files upload in
+  resumable parts and import in the background.
 
 ## Roles
 
@@ -124,7 +127,7 @@ below.
 | Viewer      | Browse people, places, maps, charts and 3D views, search, and print and download the reports. Living and private people are hidden.                                       |
 | Contributor | Add people, relationships, citations, notes and research tasks. You see living people you added, but private people stay hidden.                                           |
 | Editor      | Change or delete any record, set a place's map location, import GEDCOM and upload media. You see everyone, can read the change log and can undo your own changes.         |
-| Manager     | Invite people and change the roles of editors, contributors and viewers. Decide who is private, set tree options such as the date format, match places to map locations, export GEDCOM and undo anyone's change. |
+| Manager     | Invite people and change the roles of editors, contributors and viewers. Decide who is private, let a viewer or contributor read private people, set tree options such as the date format, make the tree or a sub-tree public, manage sub-trees, match places to map locations, export GEDCOM and undo anyone's change. |
 | Owner       | Invite managers and other owners, and delete the tree. A tree always keeps at least one owner.                                                                             |
 
 The install owner is separate from tree roles: setup records you as the install owner, and you
@@ -142,7 +145,10 @@ You pay Cloudflare directly for a paid Workers plan. There is no Epoch subscript
 <details>
 <summary>Who can see my tree?</summary>
 
-Only people you invite. Cloudflare Access handles sign-in, and anyone else who signs in is told to ask the owner for an invitation. Nothing is stored about them.
+Only people you invite, unless a manager makes the tree (or one of its sub-trees) public to read
+without signing in; living and private people stay hidden there too. Cloudflare Access handles
+sign-in, and anyone else who signs in is told to ask the owner for an invitation. Nothing is stored
+about them.
 
 </details>
 

@@ -289,7 +289,7 @@ select:not([multiple]) {
 }
 
 /*
- * Paper (reports-research.md, section 6). Black on white whatever the palette, without the app's
+ * Paper (ADR-080). Black on white whatever the palette, without the app's
  * chrome: a printout is read, not used. Unlayered so it outranks the utilities. Chrome, header and
  * dialogs are hidden in the markup with `print:hidden`; what can be said once for every page is here.
  */
