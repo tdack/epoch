@@ -22,10 +22,10 @@ Notes for working on Epoch itself. For features, see the [README](../README.md).
 | `npm run db:generate` | Generate a Drizzle migration from schema changes |
 | `npm run db:migrate:local` | Apply migrations to the local D1 database |
 | `npm run db:migrate` | Apply migrations to the remote D1 database, using `wrangler.deploy.jsonc` |
-| `npm run db:backfill:dates` | Fill structured date columns for events written before migration 0007 (add `-- --remote` for the deployed database) |
-| `npm run db:backfill:evidence` | Move sources, repositories and citations a tree kept as retained GEDCOM lines (imported before migration 0020) into records; add `-- --remote` for the deployed database. Run it after the migration |
-| `npm run db:backfill:notes` | Move notes a tree kept as retained GEDCOM lines, in extra lines, or in a fact's `notes` column (imported before migration 0021) into note records; add `-- --remote` for the deployed database. Run it after migration 0021 **and after** `db:backfill:evidence` |
-| `npm run db:backfill:fact-details` | Move the event details a tree kept as retained GEDCOM lines (ADDR, TYPE, AGNC, RELI, PHON, EMAIL, FAX, WWW; imported before migration 0031) into the fact's columns; add `-- --remote` for the deployed database. Run it after `db:backfill:evidence` and `db:backfill:notes`, **immediately after the deploy that carries migration 0031**: until it runs, a merge-mode re-import duplicates facts that have an ADDR, and filling an empty Address in the editor leaves two ADDR lines on export. It cannot restore PLAC sub-lines (MAP, FORM, ...) that earlier imports dropped; a replace-mode re-import of the file does |
+| `npm run db:backfill:<name>` | One-off fills for data written before a migration (`dates`, `evidence`, `notes`, `fact-details`, `media-sizes`, `media-checksums`, `media-objects`). Each script's header says when to run it; add `-- --remote` for the deployed database. Run `evidence`, then `notes`, then `fact-details` in that order |
+| `npm run seed` | Import `test/data/The Simpsons.ged` into the running dev server (`SEED_URL` for another port) |
+| `npm run gedcom:spec`, `gedcom:conformance` | Regenerate `gedcom7-spec.ts` from the vendored GEDCOM 7 spec; fetch the conformance corpus (`test/gedcom/conformance/`) |
+| `npm run tree:baseline` | Re-record the flat-tree edge-crossing baseline after an intended layout change |
 | `node scripts/deploy-config.mjs` | Write `wrangler.deploy.jsonc` from `EPOCH_DEPLOY_VALUES` if that is set, then check that the file exists and agrees with `wrangler.jsonc` on the fields the build reads |
 | `npm run build:worker` | Run the check above, then build (the Workers Builds build command) |
 | `npm run deploy:worker` | Migrate and deploy using `wrangler.deploy.jsonc`, without building (the Workers Builds deploy command) |
@@ -78,8 +78,7 @@ The build still reads the tracked file. `adapter-cloudflare` takes only `main` a
 so the check fails if the deploy file differs on those fields. Keep `main` at the adapter default and
 pass `workers/entry.ts` to `wrangler deploy` directly.
 
-Local D1 state is stored under the binding name `DB`, because there is no id. After pulling the
-change that removed the placeholder id, run `npm run db:migrate:local` (and `npm run seed`) once.
+Local D1 state is stored under the binding name `DB`, because there is no id.
 
 The design of the setup tool, and the checks that still need a real account
 (`./setup spike`), are listed in [backlog.md](./backlog.md#setup-tool-npm-run-setup).
@@ -106,11 +105,10 @@ npx wrangler r2 bucket lifecycle add <bucket> epoch-upload-abort staging/uploads
 Run `npx wrangler r2 bucket lifecycle add --help` first if the command has changed. Setup replaces a
 rule with the same id and prefix, so the two do not conflict.
 
-A scheduled Worker handler runs hourly (`triggers.crons` in `wrangler.jsonc`, at minute 17). It
-closes upload sessions that were opened and never completed, and aborts their R2 uploads. It handles
-at most 100 sessions per run, so a backlog clears over several hours. The handler lives in
-`workers/entry.ts` and calls `UploadService.sweepExpired`. The lifecycle rule above is only the
-backstop for parts the handler could not abort.
+A scheduled handler in `workers/entry.ts` runs hourly. It closes upload sessions that were opened
+and never completed and aborts their R2 uploads, then fills missing media checksums. Each pass takes
+one bounded batch (100 sessions), so a backlog clears over several hours rather than overrunning one
+invocation. The abort rule above is only the backstop for parts the handler could not abort.
 
 ## Identity and sign-in
 
@@ -165,26 +163,16 @@ deploy. Never add these vars or routes to `wrangler.deploy.jsonc` by hand: the n
 
 ## Addresses
 
-| Address | Shows |
-|---|---|
-| `/` | Opens the latest tree; the old `/?tree=…&focus=…` form redirects to the tree with the rest of the query kept |
-| `/trees/:id?focus=&up=&down=&siblings=&step=&exp=&types=&side=&origins=&mode=` | The focus-centred tree; the view is in the address, so reload, Back and shared links restore it. `mode` is `flat`, `rings`, `poincare`, `ribbons` or `orrery` (ADR-032, ADR-047); a link without it opens in the viewer's default view, then the tree's, then flat |
-| `/trees/:id/people/:personId` | A person: names, facts, family, evidence, media, history |
-| `/trees/:id/people/:personId/pedigree`, `/descendants`, `/fan`, `/hourglass` | Charts centred on a person, with a text outline |
-| `/trees/:id/unions/:unionId` | A partnership: partners, events, children, chronology, evidence, warnings |
-| `/trees/:id/search?q=&place=&from=&to=` | Ranked search over names, XREFs, places and years |
-| `/trees/:id/people`, `/unions`, `/surnames` | Server-paged lists |
-| `/trees/:id/relationship?from=&to=` | Every route between two people |
-| `/trees/:id/places`, `/place?name=` | Places named by facts, and the facts at one place |
-| `/trees/:id/sources`, `/sources/:sourceId` | Sources the viewer may see, and what each one supports |
-| `/trees/:id/notes`, `/notes/:noteId` | Shared notes, and where each one is used |
-| `/trees/:id/tasks` | Research tasks, open by default, with filters |
-| `/trees/:id/quality` | The data-quality report, with dismissals; managers also see privacy leaks |
-| `/trees/:id/members`, `/privacy` | Members and invitations; the tree's privacy settings (managers) |
+Routes live under `src/routes/`; a few things about addresses are not obvious from the code:
 
-Person ids from an import look like `<treeId>:@I1@`; build links with `encodeURIComponent`. The tree
-reads a bounded window (`GET /api/trees/:id/graph?focus=…`) rather than the whole tree; see
-[query-plans.md](./query-plans.md) and ADR-011.
+- `/trees/<slug>/…` is canonical; the tree id still works and redirects (ADR-045). A sub-tree rides
+  in the same segment as `<tree>~<sub>` (ADR-062).
+- The tree view's state is in the query string (`focus`, `up`, `down`, `siblings`, `step`, `exp`,
+  `types`, `side`, `origins`, `mode`), so reload, Back and shared links restore it. A link without
+  `mode` opens in the viewer's default view, then the tree's, then `flat`.
+- Imported person and union ids look like `<treeId>:@I1@`; build links with `encodeURIComponent`.
+- The tree reads a bounded window (`GET /api/trees/:id/graph?focus=…`) rather than the whole tree
+  (ADR-011, [query-plans.md](./query-plans.md)).
 
 ## Change history, undo and merges
 
@@ -202,9 +190,11 @@ family's GEDCOM, or real people's names in tests, placeholders or docs.
 | File | Used for |
 |---|---|
 | `The Simpsons.ged` | `npm run seed`, and the person-page, partnership-page and focus-window service tests |
-| `The Windsors.ged` | A larger public tree (the webtrees demo) with sources, places and media: date import, the name round trip and `e2e/routes.spec.ts` |
-| `The Simpsons duplicate families.ged` | Deliberately repeats families, for the duplicate-family import and merge tests (unit and e2e); never seed from it |
+| `The Windsors.ged` | A larger public tree with sources, places and media: date import, the name round trip and `e2e/routes.spec.ts` |
+| `The Simpsons duplicate families.ged` | Deliberately repeats families, for the duplicate-family import and merge tests; never seed from it |
 | `The Simpsons names.ged` | Name structures: birth and married names, prefix, nickname, particle, suffix, `_MARNM` |
+| `fact-details.ged` | Fact detail columns, their round trip and backfill (ADR-051) |
+| `Game Of Thrones.ged`, `Windsor_Glucksburg_Extended_Lineages.ged` | Larger trees for trying the app by hand; no test reads them |
 
 The layout tests read captured graphs in `src/lib/tree-layout/fixtures/` instead of importing a
 file.
@@ -212,29 +202,27 @@ file.
 ## Browser tests
 
 The Playwright suite in `e2e/` drives the real UI, including keyboard-only flows, delete with an
-impact summary, undo, a forced 409 conflict, the Phase 1 scenarios built through the editor, axe
-accessibility checks and a phone-sized run. It is outside `npm test` and the commit gate.
+impact summary, undo, a forced 409 conflict, the core relationship scenarios built through the
+editor, axe accessibility checks and a phone-sized run. It is outside `npm test` and the commit gate.
 
 ```sh
-npm run db:migrate:local      # the dev database must be migrated
 npm run test:e2e
 ```
 
-Playwright starts its own dev server on port 5179 (or reuses one already running there) and uses
+Playwright migrates the local database, then starts its own dev server on port 5179 (`E2E_PORT` to
+change it, or it reuses one already running there) and uses
 your installed Google Chrome, so no browser download is needed. Without Chrome, run
 `npx playwright install chromium` and remove `channel: 'chrome'` from `playwright.config.ts`.
 
 On a cold start (after clearing `node_modules/.vite`) the dev server's first request often answers
 `500 GET /`, logging `TypeError: Cannot read properties of null (reading 'function')` from
-`+layout.svelte`. It is not caused by the app: the log shows Vite's forced dependency
-re-optimisation followed by an SSR "program reload" while that first request is rendering. Measured
-over 30 cold starts each (2026-09-30), the first request failed 12 times on `main` (S3) and 14 times
-on the S4 branch, and the second request always succeeded. It never happens on a warm cache or in
-the production build. Ignore it if the specs pass.
+`+layout.svelte`. It is not caused by the app: Vite re-optimises dependencies and reloads SSR while
+that first request renders. The second request always succeeds, and it never happens on a warm cache
+or in the production build. Ignore it if the specs pass.
 
 Every spec creates a uniquely named tree through the API and deletes it afterwards, so "The Simpsons"
-and any other data in your local database are left alone. Stop `npm run dev` before `npm test`,
-which shares local D1 state with it.
+and any other data in your local database are left alone. `npm test` never touches the local
+database: its D1 tests run in workerd with storage of their own (ADR-083).
 
 ## Brand assets
 
