@@ -28,8 +28,7 @@ capabilities, not its screens or implementation.
 - **Private and self-owned.** Each family runs its own Cloudflare deployment. Access is by
   invitation only, identity comes from Cloudflare Access, roles and living-person privacy are
   Epoch's own. No platform owns or mines the data.
-- **Contemporary, serverless and at the edge.** Built on Cloudflare Workers, D1, R2, Queues and
-  Workflows, so it is fast and available everywhere with no server to maintain.
+- **Contemporary, serverless and at the edge.** Built on Cloudflare Workers, D1, R2 and Workflows, so it is fast and available everywhere with no server to maintain.
 
 ## Operating Context
 
@@ -37,22 +36,22 @@ capabilities, not its screens or implementation.
   covers only `/login`.
 - Work centres on a tree: record pages for people, unions and places, a relationship-first editor,
   search, recents and favourites, charts (pedigree, descendants, relationship, fan and hourglass),
-  the 3D Rings, Ball, Ribbons and Orrery views, sources and citations, notes, tasks, a
-  data-quality report, members and invitations.
-- GEDCOM files move in and out: import with validation and preview, export in 5.5.1 and 7.0.
+  the 3D Rings, Ball, Ribbons and Orrery views, sources and citations, notes, tasks, media and a
+  Files manager, places and maps, printable reports, a data-quality report, an audit log, members
+  and invitations.
+- GEDCOM files move in and out: import with validation and preview, export in 7.0 (default) and
+  5.5.1, and GEDZIP with media; large files run as background workflows.
 - Changes are logged and undoable; edits use optimistic concurrency, so collaborators can conflict.
 
 ## Capabilities and Constraints
 
 - The neutral relationship model (person, name, union, union partner, parent-child assertion,
-  event, date value) is the source of truth. A union never implies marriage; death never deletes a
+  event, and dates kept as text plus parsed bounds) is the source of truth. A union never implies marriage; death never deletes a
   union; dates are never rounded into a fabricated exact day.
 - GEDCOM round-trips every supported structure without loss; unsupported structures are retained
   for export.
 - Every endpoint denies by default; privacy masks living and private people per viewer.
-- Open work lives in `docs/backlog.md`. Still open: audit, contributor suggestions and record
-  history; reports, timelines and production import/export jobs; media, documents and maps;
-  release hardening.
+- Open work lives in `docs/backlog.md`.
 - The release-hardening items in `docs/backlog.md` target WCAG 2.2 AA for core workflows. Phone layouts are
   already built and covered by e2e tests; how far phones are a primary surface is undecided.
 
