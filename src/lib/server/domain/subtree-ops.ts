@@ -1,5 +1,5 @@
 /**
- * Row operations for sub-trees (docs/proposal-subtrees.md): create, edit and delete one, so each
+ * Row operations for sub-trees (ADR-062): create, edit and delete one, so each
  * is logged and a delete is undoable like any other change. A merge repoints the sub-trees rooted at
  * the person merged away in `person-merge.ts`.
  */

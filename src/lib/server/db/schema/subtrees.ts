@@ -2,7 +2,7 @@ import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqli
 import { trees } from './trees';
 
 /**
- * A named lens on a tree, rooted at one person (docs/proposal-subtrees.md). Membership is computed
+ * A named lens on a tree, rooted at one person (ADR-062). Membership is computed
  * from the root (`inSubtree`), never stored. A view over the tree, not genealogy, so it is not
  * exported to GEDCOM; it is in the change log, so deleting one is undoable.
  *

@@ -1,5 +1,5 @@
 /**
- * Sub-trees of a tree (docs/proposal-subtrees.md): a manager names a person as the root of a lens.
+ * Sub-trees of a tree (ADR-062): a manager names a person as the root of a lens.
  * Reads need `tree:view` and show only the sub-trees whose root the viewer may see; writes need
  * `tree:manage_subtrees` and go through the mutation runner, so each is logged and a delete can be
  * undone.
