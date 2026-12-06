@@ -171,7 +171,7 @@ export class ChangeLogService {
 			summary: `Undid: ${target.summary}`,
 			ops: rebased.ops,
 			changes: affected,
-			// There is no redo in Phase 2: an undo is final, and the person can simply make the change again.
+			// There is no redo: an undo is final, and the person can simply make the change again.
 			isUndoable: false,
 			revertsChangeId: target.id,
 			correlationId: context.correlationId
