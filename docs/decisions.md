@@ -67,7 +67,7 @@ Each decision lives in `docs/adr/ADR-NNN.md`; a new ADR takes the next number an
 | 61 | A source can own files, visible exactly when the source is | [ADR-061.md](adr/ADR-061.md) | Implemented |
 | 62 | A tree can have sub-trees rooted at a person | [ADR-062.md](adr/ADR-062.md) | Implemented |
 | 63 | Tree subdomains can be turned off, and D1 keeps what setup made on the zone | [ADR-063.md](adr/ADR-063.md) | Implemented |
-| 64 | Under Vitest the adapter's platform proxy keeps no state on disk, and one full suite runs at a time | [ADR-064.md](adr/ADR-064.md) | Implemented |
+| 64 | Under Vitest the adapter's platform proxy keeps no state on disk, and one full suite runs at a time | [ADR-064.md](adr/ADR-064.md) | Superseded in part by ADR-083 |
 | 65 | Setup provisions Cloudflare itself; Terraform is not adopted | [ADR-065.md](adr/ADR-065.md) | Implemented |
 | 66 | Abuse limits are Workers Rate Limiting bindings, not dashboard rules | [ADR-066.md](adr/ADR-066.md) | Implemented |
 | 67 | Read-only page data loads on the server, through the services | [ADR-067.md](adr/ADR-067.md) | Implemented |
@@ -77,7 +77,7 @@ Each decision lives in `docs/adr/ADR-NNN.md`; a new ADR takes the next number an
 | 71 | Group facts are copies and bulk sources are per-person citations | [ADR-071.md](adr/ADR-071.md) | Implemented |
 | 72 | Leave Epoch, as built | [ADR-072.md](adr/ADR-072.md) | Implemented |
 | 73 | PDFs are served inline in a new tab | [ADR-073.md](adr/ADR-073.md) | Implemented |
-| 74 | GEDZIP import and export with media, staged in R2 and processed by Workflow | [ADR-074.md](adr/ADR-074.md) | Draft |
+| 74 | GEDZIP import and export with media, staged in R2 and processed by Workflow | [ADR-074.md](adr/ADR-074.md) | Implemented |
 | 75 | One page per scope: Account, Tree settings and Administration | [ADR-075.md](adr/ADR-075.md) | Implemented |
 | 76 | Sub-trees and trees are reordered by dragging, saved as one batch | [ADR-076.md](adr/ADR-076.md) | Implemented |
 | 77 | Epoch is an installable PWA; its service worker caches no private data | [ADR-077.md](adr/ADR-077.md) | Implemented |
@@ -85,7 +85,7 @@ Each decision lives in `docs/adr/ADR-NNN.md`; a new ADR takes the next number an
 | 79 | Dates are shown in words, in a format each tree chooses | [ADR-079.md](adr/ADR-079.md) | Implemented |
 | 80 | Reports are pages printed by the browser, read through the services the screens use | [ADR-080.md](adr/ADR-080.md) | Implemented |
 | 81 | The flat tree prints as one poster cut to its drawing, and downloads as a PDF built in the browser | [ADR-081.md](adr/ADR-081.md) | Implemented |
-| 82 | A GEDCOM OBJE is a media record with files and links | [ADR-082.md](adr/ADR-082.md) | Proposed |
+| 82 | A GEDCOM OBJE is a media record with files and links | [ADR-082.md](adr/ADR-082.md) | Implemented (expand phase; contract open) |
 | 83 | DB tests run inside workerd with Cloudflare's Vitest plugin | [ADR-083.md](adr/ADR-083.md) | Implemented |
 | 84 | Anonymous public-tree reads need a Turnstile pass | [ADR-084.md](adr/ADR-084.md) | Implemented |
 | 85 | One round trip to admit, a 60-second admission cache, tree scope read once per request | [ADR-085.md](adr/ADR-085.md) | Implemented |

@@ -90,6 +90,16 @@ Last reviewed: 2026-12-06.
   `gedcom_extra` (`gedcom/name-value.ts`); an edit to any part writes the canonical form. (ADR-013)
 - **`events.notes` is still read once on export.** Drop the column in a later contract migration.
   (ADR-029)
+- **ADR-082's contract migrations are not done.** Reads still fall back to `coalesce(object_id, id)`
+  for files with no object (`media-repository.ts`); once every install has run
+  `db:backfill:media-objects`, make `object_id` NOT NULL, drop the fallback and rebuild
+  `media_items`/`media_links`. Notes and citations on a media object are still kept GEDCOM lines,
+  not rows. (ADR-082)
+- **Retire the GEDCOM import queue.** Imports moved to `GEDCOM_IMPORT_WORKFLOW`; the queue binding
+  and its consumer (`wrangler.jsonc`, `workers/entry.ts`, `workers/import-consumer.ts`) only drain old
+  messages. Remove them once a deploy has seen the queue empty. (ADR-074)
+- **Check `.gdz` on the real Workers runtime:** `DecompressionStream('deflate-raw')` and the
+  segmented export download are tested only under Miniflare. (ADR-074)
 - **A source or shared-note merge or delete is refused when what it moves besides citations and
   note uses (files, notes, tasks, repository links) passes 300 rows.** Citations and uses go in
   steps (`stepOps`); the rest does not. Step those too if a source ever carries that much. (ADR-028)
@@ -192,7 +202,7 @@ Last reviewed: 2026-12-06.
 - **More app-wide settings beyond colours and reduced motion.** Left out of the first settings page
   (ADR-054), because they touch many render sites. The date format is now per tree (ADR-079):
   - **Name display order** (given then surname, or surname first), including how the "née" line and
-    list sort labels read. `name-display.ts` is the start, but cards, lists, search results and the
+    list sort labels read. `displayNameWith` (`shared/name-types.ts`) is the start, but cards, lists, search results and the
     3D labels each format names themselves.
   - **Display-panel defaults** (siblings, step families, collateral depth), so the toolbar's
     "Display" settings start where a person likes them. Today they reset to the view's defaults.
