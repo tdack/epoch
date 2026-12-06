@@ -8,7 +8,7 @@ The numbers are D1's own `rows_read`, from the local D1 the tests run against.
 Regenerate this table with:
 
 ```sh
-WRITE_QUERY_PLANS=plans.txt npx vitest run --project server src/lib/server/repositories/graph-window-plans.test.ts
+WRITE_QUERY_PLANS=plans.txt npx vitest run --project d1 src/lib/server/repositories/graph-window-plans.test.ts
 ```
 
 ## What the measurement found
@@ -107,9 +107,8 @@ The generated tree has no stored name rows; the plan is what matters.
 
 ### media of people
 
-- `SEARCH media_items USING INDEX idx_media_entity (entity_id=?)`
-
-Rows returned 0, rows read 3.
+Recorded on `idx_media_entity`, which migration 0045 dropped with `media_items.entity_id`. Files now
+hang off a person through `media_links` (`idx_media_links_tree_entity`); not re-measured.
 
 ### changes touching records (the person page's history)
 
@@ -142,7 +141,7 @@ Rows returned 1, rows read 2599.
 The tree summary counts people and partnerships with `count(*)`. SQLite walks a covering index to
 count, so it reads one index entry per row (5,324 and 2,599 above). That is linear in the tree and
 is the only part of a page load that is. It is acceptable at the sizes Epoch targets; if trees grow
-far past that, keep counters on the `trees` row instead of counting (Phase 8, performance).
+far past that, keep counters on the `trees` row instead of counting.
 
 ## Writes read a scoped snapshot (ADR-055)
 
@@ -205,16 +204,7 @@ rows are bounded by the family.
 | Corpus (5,324 people) | shared note edit (update_shared_note) | 19 | 9 | 34 |
 | Corpus (5,324 people) | task update (update_task) | 20 | 10 | 31 |
 
-## Name search (S6)
-
-`RelationshipRepository.searchPeople` matches every stored name. The other filter is a `LIKE`, which
-cannot use an index, so the `+tree_id` trick above is wrong here: with it `EXPLAIN QUERY PLAN`
-reads `SCAN n` (every name of every tree) then `SEARCH i USING INDEX sqlite_autoindex_individuals_1`;
-with a plain `tree_id = ?` it reads `SEARCH i USING INDEX idx_ind_tree` then
-`SEARCH n USING INDEX idx_person_name_person`, so the work is bounded by one tree. The plain form is
-used. Search is still linear in the tree's people, which is fine for this phase's corpora.
-
-## Search (S7)
+## Search
 
 Recorded 2026-10-01 by `src/lib/server/repositories/search-plans.test.ts`. It inserts **two** trees
 into one database (5,324 people and 419 people, both with stored names, XREFs and places from
@@ -224,11 +214,11 @@ same rows, but a query that read the big tree to answer the small one would read
 small tree holds. The test asserts rows read stays within `6 × (people + names + events)` of the
 tree asked about, and that no plan line is a scan of a table (a CTE's own scan is not one).
 
-Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project server src/lib/server/repositories/search-plans.test.ts`.
+Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project d1 src/lib/server/repositories/search-plans.test.ts`.
 
 ### What the measurement found
 
-- **Baseline (S6 `searchPeople`, tree of 9,809 people):** the display-name half read 9,810 rows and
+- **Baseline (the first `LIKE` search, tree of 9,809 people):** the display-name half read 9,810 rows and
   the stored-name half read 30,930. Linear in the tree, correctly bounded to it.
 - **The first version of the place and date filter read 951,241 rows to answer a 419-person tree**
   and 12.8 million for the big one. The partnership branch was written as a join
@@ -241,9 +231,8 @@ Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project server src
   Now 2,784 rows for the small tree.
 - **The XREF lookup read 419 rows** (the whole small tree) because SQLite chose `idx_ind_tree` over
   `idx_ind_xref` for `tree_id = ? and xref_id in (…)`. `indexed by idx_ind_xref` makes it 5 rows.
-- **No index was added.** Every name, place and date search is linear in one tree's people, names and
-  events (about four to eight rows read per person), which is the same order as the S6 search it
-  replaces and acceptable at the sizes this phase targets. A `LIKE '%…%'` cannot use an index, and
+- **No index was added then.** Place and date searches are linear in one tree's people, names and
+  events (about four to eight rows read per person); names later got the name index (ADR-049). A `LIKE '%…%'` cannot use an index, and
   an index on `events.place` or on the date bounds would not help the partnership branch or the
   substring match.
 
@@ -270,20 +259,19 @@ a temp B-tree for the order. Place and date queries add `CORRELATED SCALAR SUBQU
 ### Known cost
 
 Search ranks every candidate in the tree before `LIMIT`, because ranking after a capped fetch would
-drop the exact match of a short query ("a"). That is linear in the tree per keystroke (debounced in
-the UI). Past tens of thousands of people it needs an indexed, normalised name column; that is a
-Phase 8 decision with numbers, not a guess now.
+drop the exact match of a short query ("a"). Names of three or more letters now go through the name
+index below; shorter words and place and date filters are still linear in the tree.
 
 ## Name index (ADR-049)
 
-Recorded 2026-10-14 on the two-tree corpus of the S7 section (small tree 419 people, big tree 5,324).
-"Before" is the S7 `LIKE '%…%'` statement from `HEAD` run on the same database; "after" is the
+Recorded 2026-10-14 on the two-tree corpus of the Search section (small tree 419 people, big tree 5,324).
+"Before" is the earlier `LIKE '%…%'` statement from `HEAD` run on the same database; "after" is the
 `name_fts` MATCH. Each row is D1's `rows_read` for the search with a page limit of 25. Both forms
 return the same people in the same order: the full result lists (limit 5,000) were compared for 28
 cases (one, two and three words, a mixed-case word, a surname, a one-letter word, a word with no
 match, both tree sizes, owner and restricted viewer), and all were equal.
 
-The S7 table above predates `ae263ec`, which replaced the corpus's surnames and removed "Brown", so
+The Search table above predates `ae263ec`, which replaced the corpus's surnames and removed "Brown", so
 its "name, two words" row no longer finds anyone. The rows below are for the current corpus.
 
 | Query | Small tree before / after | Big tree before / after |
@@ -336,13 +324,13 @@ one per hit.
 - `rows_read` for a MATCH is D1's own count; the 2026-10-14 numbers come from the local D1 that the
   tests run against. The deployed database has not been measured.
 
-Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project server src/lib/server/repositories/search-plans.test.ts`.
+Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project d1 src/lib/server/repositories/search-plans.test.ts`.
 
-## Lists (S7)
+## Lists
 
 Recorded by `src/lib/server/repositories/list-plans.test.ts` on the same two-tree setup as search
 (small tree 419 people and 484 stored names, about 900 rows; big tree 5,324 people, about 11,400
-rows). Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project server src/lib/server/repositories/list-plans.test.ts`.
+rows). Regenerate with `WRITE_QUERY_PLANS=plans.txt npx vitest run --project d1 src/lib/server/repositories/list-plans.test.ts`.
 
 ### Indexes decided with numbers
 
@@ -386,16 +374,17 @@ order. Then the person records for the page come from the bounded id reads.
 - **The surname filter and the surname list are linear in one tree** (3.2x and 6.5x the tree's
   people read), because the distinct surnames and their per-person counts have to be computed across
   every stored name. No list loads the tree or returns more than a page; the aggregate is the price
-  of "every stored name". Denormalised surname counters are Phase 8 if a tree needs them.
+  of "every stored name". Denormalised surname counters are the step if a tree needs them.
 - Unsurnamed people sort first (`NULL` first in the index), not last, because an expression in the
   `ORDER BY` would lose the index.
 
-## Visibility (S8, ADR-015)
+## Visibility (ADR-015)
 
 For a contributor or a viewer every read below also carries the visibility predicate
 (`repositories/visibility.ts`): two correlated lookups on `idx_event_entity` per person examined,
-about 4.5 index rows each. Owners, managers and editors run the unfiltered query, whose numbers are
-the S7 ones above. The predicate never reads another tree: the lookup is by the person's own id.
+about 4.5 index rows each. Measured before ADR-015's 2026-10-26 amendment changed the predicate;
+not re-measured since. Owners, managers and editors run the unfiltered query, whose numbers are
+the Lists and Search ones above. The predicate never reads another tree: the lookup is by the person's own id.
 The plan tests measure both viewers on the same two trees (small: 419 people, 903 with names; big:
 5,324 people, 11,425) and fail on a table scan or on a read beyond the bounds in the tests.
 
@@ -432,7 +421,7 @@ The plan tests measure both viewers on the same two trees (small: 419 people, 90
   "private" into "unknown" under `not`: it read fewer rows only because it let a private partner's
   partnership through, which `privacy-reads.test.ts` now covers for a contributor too.
 
-## Wider focus window (S16, ADR-030): `side` and `origins`
+## Wider focus window (ADR-030): `side` and `origins`
 
 The 3D views ask the focus window for two more groups: `side` (`collateralDepth`, 0 to 2) draws
 the siblings of every drawn ancestor with their partners, and their children at 2; `origins`
@@ -462,7 +451,7 @@ Measured on the 5,324-person tree (rows read, D1 round trips), default view agai
 The root has no ancestors, so there are no aunts and no partner origins to add. The cost is the
 extra rows of the people drawn; it does not grow with the size of the tree.
 
-## Kin window (S10): relationship, pedigree and descendants
+## Kin window: relationship, pedigree and descendants
 
 `loadKinWindow` (`services/kin-window.ts`) follows parent links outwards one generation per round,
 then loads people, birth and death events, names and partnerships for the people it found. It reads
@@ -486,7 +475,7 @@ pages, not in the queries. A pedigree of eight generations can hold 255 people a
 chart of a prolific founder more; the 3,000 ceiling bounds the worst case and the chart then says
 more lies beyond.
 
-## Places (S10, ADR-018; records S11, ADR-019)
+## Places (ADR-018, ADR-019)
 
 The new index `idx_event_place` did not move any earlier read: the list and search tables above were
 re-measured with it in place and are unchanged (it did change the unspecified order of the two
@@ -506,27 +495,27 @@ identical. Small tree: 769 events; big: 9,591 (`place-plans.test.ts`).
 | Place list, filtered by a substring | 1,697 / 20,839 | 2,116 / 25,544 |
 | Facts at one place, first page (the commonest place) | 473 / 4,973 | 892 / 9,422 |
 
-Since S11 a place is its record (`events.place_id`): the list groups by it and a place page reads `idx_event_place_id` after one lookup of the record by `idx_place_key`, which is why the facts read cost about 1.5 times what it did. The list is unchanged in cost.
+A place is its record (`events.place_id`): the list groups by it and a place page reads `idx_event_place_id` after one lookup of the record by `idx_place_key`, so the facts read costs about 1.5 times the earlier text match. The list is unchanged in cost.
 
 The facts read is in proportion to the facts at that place, not the tree: the page orders them by
 date, so every fact at the place is read to return a page. The restricted list pays about 2.3 times
 for looking up each fact's person; the plan test bounds it at 12 rows per event, and the corpus has
 only ten distinct places, so a real tree's list has more rows and the same cost.
 
-## Data-quality report (S13, ADR-021)
+## Data-quality report (ADR-021)
 
-The report is not a paged read: it loads every row of the tree once (`ChangeStore.loadRows`, seven
-indexed reads by `tree_id`, the same as an export or a mutation) and runs the rules in memory, so its
+The report is not a paged read: it loads every row of the tree once (`ChangeStore.loadRows`, one indexed
+read by `tree_id` per table, as an export does) and runs the rules in memory, so its
 cost is linear in the tree and independent of the number of findings. The only other query is the
 tree's dismissals, one indexed read on `idx_quality_dismissal_key (tree_id, finding_key)`. Dismissing
 runs the report's checks first (to refuse a key that is not a current finding) and then one upsert.
 The longest rule is the loop check, an iterative Tarjan over the parent links, linear in them and
 tested on a 20,000-link chain.
 
-## Person merge (S14, ADR-022)
+## Person merge (ADR-022)
 
-A review, a preview and a merge each load the tree's rows once (`ChangeStore.loadRows`), as every
-command does, and plan in memory; nothing new is read per record. The write is one batch of at most
+A review, a preview and a merge each load the tree's rows once (`ChangeStore.loadRows`; merges are
+one of the whole-tree kinds ADR-055 keeps) and plan in memory; nothing new is read per record. The write is one batch of at most
 300 row operations (`MAX_PERSON_MERGE_OPS`), plus the place-record statements for moved facts, and
 the mark copy is one read and chunked inserts on `idx_uq_person_mark`. The possible-duplicates rule
 groups the tree's people by name in one pass and compares birth spans only inside a group.
@@ -580,9 +569,8 @@ for about every thirty of them (five uses each) and a task for about every twelf
   the sets it is tested against are not narrowed, since `hu` hides and a narrowed one would show.
   `hu` (partnerships with a hidden partner) is led by the tree's unions on `idx_union_tree`:
   `union_partners` has no tree index, and before this it read the partner links of every tree.
-- **Mutations** load the notes, attachments and tasks tables with the rest of the tree
-  (`ChangeStore.loadRows`, two more indexed reads by `tree_id`); a fact's note and a task are each
-  one row, so the planning work is unchanged. The 300-record limit applies to note changes.
+- **Mutations** that touch a note or task load it in the scoped snapshot (ADR-055, "evidence
+  follow-up"). The 300-record limit applies to note changes.
 
 ## Request round trips (2026-11-20 baseline)
 

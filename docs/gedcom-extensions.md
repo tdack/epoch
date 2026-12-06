@@ -31,7 +31,7 @@ Written in GEDCOM 5.5.1 and 7.0. See [ADR-009](adr/ADR-009.md).
 A record's explicit "public" privacy override. Standard `RESN` restricts a record; nothing marks a
 record as deliberately public.
 
-- **Context:** under `INDI`.
+- **Context:** under `INDI`, or under an `OBJE` record (ADR-082).
 - **Payload:** `public`.
 
 ```
@@ -94,12 +94,28 @@ written as `_FONE` or `_ROMN` with its lines unchanged. A 5.5.1 export writes al
 
 Written in GEDCOM 7.0 only.
 
+## Tags Epoch writes but did not define
+
+These tags come from other programs. Epoch reads and writes them, but does not list them in `SCHMA`.
+
+- **`_PSTART` and `_SEPR`** under `FAM`: the start of a partnership and a separation, events the
+  partnership editor offers (`shared/union-events.ts`) and GEDCOM has no tag for.
+- **`_MILT`** under `INDI`: military service, a person fact the editor offers.
+- **`_MARNM`** under `INDI`: a married name. Import reads it as a married name; a name that came from
+  `_MARNM` is written back as `_MARNM`, not as a second `NAME`, so a round trip does not double it
+  (ADR-013).
+
+A `REFN` with `TYPE epoch-merged-family` under a `FAM` is the XREF of a family that was merged into
+it; it is standard GEDCOM, and import reads it back as an alias.
+
 ## Other kept lines
 
 Lines kept from a 5.5.1 file that GEDCOM 7.0 has no place for are written with an underscore prefix
 (`CEME` as `_CEME`), so the 7.0 file stays valid and nothing is lost. These are not listed in `SCHMA`:
-Epoch did not define them and does not know their URIs. The same applies to an embedded `OBJE` (with
-its own `FILE`) where 7.0 allows only a pointer: it is written whole as `_OBJE`. A `URL` becomes `WWW`
+Epoch did not define them and does not know their URIs. The same applies to an embedded `OBJE` the import kept
+(under a citation, a name or an association, where Epoch does not model it): 7.0 allows only a
+pointer there, so it is written whole as `_OBJE`. An embedded `OBJE` under a person, family,
+source or fact becomes a media record of its own (ADR-082). A `URL` becomes `WWW`
 where 7.0 has `WWW`.
 
 Other 5.5.1 structures are written in their 7.0 form rather than as extensions: `ASSO` `RELA` becomes
