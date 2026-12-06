@@ -48,7 +48,7 @@ vite.config.ts.timestamp-*
 
 # Install manifest, logs and spike responses written by `npm run setup`
 /.epoch/
-docs/archive/
+docs/archive/prompts/
 
 # GEDCOM 7 conformance files are fetched, not committed (no upstream licence).
 /test/gedcom/conformance/files/

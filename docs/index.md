@@ -9,7 +9,7 @@
 | [query-plans.md](./query-plans.md) | Measured query plans for the bounded graph |
 | [gedcom-extensions.md](./gedcom-extensions.md) | Epoch's own GEDCOM extension tags |
 
-Finished plans, research and audits move to `docs/archive/`, which is git-ignored; their last
-versions stay in git history.
+Finished plans, research and audits move to [archive/](./archive/); `docs/archive/prompts/` is
+git-ignored.
 
 Start with [architecture.md](./architecture.md); the reasons behind it are in [decisions.md](./decisions.md).
