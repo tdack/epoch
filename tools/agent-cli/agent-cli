@@ -316,8 +316,14 @@ const commands = {
 					h.map((r) => `${pad(r.n)} ${r.status.padEnd(12)} ${r.title}`).join('\n')
 				);
 			}
-			if (sub === 'show')
-				return emit({ text: read(`docs/adr/ADR-${pad(Number(args[0]))}.md`) }, (d) => d.text);
+			if (sub === 'show') {
+				// Superseded ADRs move to docs/archive/adr/ but keep their number and decisions.md row.
+				const name = `ADR-${pad(Number(args[0]))}.md`;
+				const path = existsSync(join(ROOT, 'docs/adr', name))
+					? `docs/adr/${name}`
+					: `docs/archive/adr/${name}`;
+				return emit({ text: read(path) }, (d) => d.text);
+			}
 			if (sub === 'grep') {
 				const r = sh('grep', ['-n', '-i', '-E', args.join(' '), '-r', 'docs/adr']);
 				return emit(r.out.split('\n').filter(Boolean), (l) => l.join('\n') || 'no match');
@@ -701,7 +707,7 @@ const commands = {
 			const rules = [
 				'layering: domain → repositories → services → routes; routes never touch D1; server/ and shared/ never import components/; every edit goes through the mutation runner',
 				'wrangler.jsonc main stays at the adapter default; custom entry is workers/entry.ts (outside src/), passed positionally',
-				'nodeLinker node-modules, never PnP',
+				'npm with node_modules, never Yarn PnP',
 				'no TS enum: as const objects; names carry units; booleans start is/has/should/can/did/will/was/are/allow/needs (D1 columns by hand)',
 				'comments explain why; TSDoc only where the type cannot say it',
 				'tests colocated *.test.ts; real D1 via src/lib/server/testing/d1.ts (agent-cli exports)',

@@ -30,7 +30,7 @@ tools/agent-cli/agent-cli <command> --json
 | Where each layer lives | `map [layer]` |
 | Dev server: live port, `.dev.vars`, local D1, seeding | `dev`, `dev seed` |
 | Claude Code memory notes for this project | `memory [name]` |
-| The project rules in one screen; check a commit subject | `rules`, `commit-check "<subject>"` |
+| The project rules in one screen; check a commit subject | `rules`, `commit "<subject>"` |
 | After a push: `main` against `origin` and `cloudflare`, `cf` login, migrations not yet on origin | `remotes [--fetch]` |
 | Push `main` to cloudflare (deploys) and origin | `ship` (a dry run; `ship --yes` pushes) |
 
