@@ -1,0 +1,9 @@
+<footer class="site-footer">
+  <p>
+    {{ site.title | default: "Epoch" }} documentation
+    {%- if site.epoch_repo and page.path %}
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/{{ site.epoch_repo }}/blob/{{ site.epoch_branch | default: 'main' }}/{{ site.epoch_source_dir | default: 'docs' }}/{{ page.path }}">View this page's source</a>
+    {%- endif %}
+  </p>
+</footer>

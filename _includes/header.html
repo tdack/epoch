@@ -1,0 +1,30 @@
+{%- assign nav = site.epoch_nav -%}
+{%- assign current_path = page.url | replace: '.html', '' -%}
+<header class="site-header">
+  <div class="site-header__bar">
+    <a class="brand" href="{{ '/' | relative_url }}">
+      <span class="brand__tile">{% include mark.html %}</span>
+      <span class="brand__words">
+        <span class="brand__name">{{ site.title | default: "Epoch" }}</span>
+        <span class="brand__tagline">{{ site.tagline | default: "Documentation" }}</span>
+      </span>
+    </a>
+    {%- if site.epoch_repo %}
+    <a class="header-action" href="https://github.com/{{ site.epoch_repo }}">GitHub</a>
+    {%- endif %}
+  </div>
+  {%- if nav %}
+  <nav class="section-nav" aria-label="Documentation sections">
+    {%- for item in nav -%}
+      {%- assign item_path = item.url | replace: '.html', '' -%}
+      {%- assign is_current = false -%}
+      {%- if current_path == item_path -%}
+        {%- assign is_current = true -%}
+      {%- elsif item.match and current_path contains item.match -%}
+        {%- assign is_current = true -%}
+      {%- endif %}
+    <a href="{{ item.url | relative_url }}"{% if is_current %} aria-current="page"{% endif %}>{{ item.title }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endif %}
+</header>

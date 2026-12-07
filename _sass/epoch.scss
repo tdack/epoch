@@ -1,0 +1,652 @@
+// Epoch docs theme. Tokens follow DESIGN.md in tdack/epoch: cream paper, stone inks, one emerald.
+
+// Surfaces
+$page-cream: #fcf9f2;
+$panel-cream: #fdfbf7;
+$field-white: #ffffff;
+$stone-wash: #fafaf9;
+$stone-shelf: #f5f5f4;
+
+// Rules and inks
+$stone-rule: #e7e5e4;
+$stone-edge: #d6d3d1;
+$stone-quiet: #78716c;
+$stone-text: #57534e;
+$stone-strong: #44403c;
+$stone-body: #292524;
+$stone-ink: #1c1917;
+
+// The binding
+$emerald: #065f46;
+$emerald-lift: #047857;
+$emerald-deep: #064e3b;
+$emerald-wash: #ecfdf5;
+$vellum: #fffbeb;
+
+// Meaning
+$amber-wash: #fffbeb;
+$amber-edge: #fcd34d;
+$amber-ink: #78350f;
+$union-gilt: #8a5a14;
+
+$sans: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+  'Noto Color Emoji';
+$mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+$column: 48rem; // max-w-3xl
+$sm: 640px;
+$lg: 1024px;
+
+@mixin focus-ring {
+  outline: 2px solid $emerald-lift;
+  outline-offset: 2px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: 7.5rem; // anchors land below the sticky header
+}
+
+body {
+  margin: 0;
+  background: $page-cream;
+  color: $stone-body;
+  font-family: $sans;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  // Docs are read, not scanned: a step up from the app's 0.875rem, as reports are.
+  font-size: 1rem;
+  line-height: 1.65;
+  accent-color: $emerald;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  @include focus-ring;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 50;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  background: $emerald;
+  color: $vellum;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:focus {
+    top: 0.75rem;
+  }
+}
+
+// Header: the app's sticky panel-cream bar, brand tile at left, section tabs beneath.
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid rgba($stone-rule, 0.8);
+  background: rgba($panel-cream, 0.9);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.site-header__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 4rem;
+  padding: 0.5rem 0.75rem;
+
+  @media (min-width: $sm) {
+    padding: 0.5rem 1.5rem;
+  }
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand__tile {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 12px;
+  background: $emerald;
+  box-shadow:
+    0 4px 6px -1px rgba($emerald-deep, 0.15),
+    0 2px 4px -2px rgba($emerald-deep, 0.15);
+}
+
+.brand__words {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.brand__name {
+  color: $stone-ink;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.brand__tagline {
+  color: $stone-quiet;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+}
+
+.header-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid $stone-edge;
+  border-radius: 8px;
+  background: $stone-shelf;
+  color: $stone-body;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 150ms;
+
+  &:hover {
+    background: $stone-rule;
+  }
+}
+
+.section-nav {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding: 0 0.75rem 0.5rem;
+  font-size: 0.875rem;
+  scrollbar-width: none;
+
+  @media (min-width: $sm) {
+    padding: 0 1.5rem 0.5rem;
+  }
+
+  a {
+    flex-shrink: 0;
+    padding: 0.375rem 0.75rem;
+    border-radius: 8px;
+    color: $stone-strong;
+    font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 150ms;
+
+    &:hover {
+      background: $stone-rule;
+    }
+
+    &:focus-visible {
+      outline-offset: -2px; // the row scrolls, so an outer ring would clip
+    }
+
+    &[aria-current='page'] {
+      background: $emerald;
+      color: $vellum;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  .section-nav a,
+  .header-action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+}
+
+// Page column
+
+.page {
+  max-width: $column;
+  margin: 0 auto;
+  padding: 2rem 1rem 3rem;
+
+  @media (min-width: $sm) {
+    padding: 2.5rem 1.5rem 4rem;
+  }
+}
+
+.site-footer {
+  max-width: $column;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+  border-top: 1px solid $stone-rule;
+  color: $stone-quiet;
+  font-size: 0.75rem;
+
+  @media (min-width: $sm) {
+    padding-inline: 1.5rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    color: $emerald;
+    font-weight: 500;
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+// Prose: weight, not size, carries hierarchy; nothing passes the 1.5rem ceiling.
+
+.prose {
+  overflow-wrap: break-word;
+
+  > :first-child {
+    margin-top: 0;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    color: $stone-ink;
+    font-weight: 700;
+    line-height: 1.333;
+    text-wrap: balance;
+  }
+
+  h1 {
+    margin: 0 0 1.25rem;
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
+  }
+
+  h2 {
+    margin: 2.5rem 0 0.75rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid $stone-rule;
+    font-size: 1.125rem;
+  }
+
+  h3 {
+    margin: 2rem 0 0.5rem;
+    font-size: 1rem;
+  }
+
+  // The app's section label: small, bold, uppercase, tracked.
+  h4,
+  h5,
+  h6 {
+    margin: 1.75rem 0 0.5rem;
+    color: $stone-text;
+    font-size: 0.75rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  p,
+  ul,
+  ol,
+  dl,
+  blockquote,
+  table,
+  pre,
+  figure {
+    margin: 0 0 1rem;
+  }
+
+  ul,
+  ol {
+    padding-left: 1.5rem;
+  }
+
+  li {
+    margin: 0.25rem 0;
+
+    > ul,
+    > ol {
+      margin: 0.25rem 0;
+    }
+
+    &::marker {
+      color: $stone-quiet;
+    }
+  }
+
+  // Task lists from GFM
+  .task-list {
+    padding-left: 0.25rem;
+    list-style: none;
+  }
+
+  .task-list-item-checkbox {
+    margin: 0 0.5rem 0 0;
+    vertical-align: -0.1em;
+  }
+
+  dt {
+    color: $stone-ink;
+    font-weight: 600;
+  }
+
+  dd {
+    margin: 0 0 0.5rem 1rem;
+  }
+
+  strong {
+    color: $stone-ink;
+    font-weight: 600;
+  }
+
+  a {
+    color: $emerald;
+    font-weight: 500;
+    text-decoration: none;
+    border-radius: 2px;
+
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+  }
+
+  h1 a,
+  h2 a,
+  h3 a {
+    font-weight: 600;
+  }
+
+  hr {
+    margin: 2rem 0;
+    border: 0;
+    border-top: 1px solid $stone-rule;
+  }
+
+  blockquote {
+    padding: 0.75rem 1rem;
+    border: 1px solid $amber-edge;
+    border-radius: 8px;
+    background: $amber-wash;
+    color: $amber-ink;
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+
+    strong,
+    a {
+      color: inherit;
+    }
+
+    a {
+      text-decoration: underline;
+    }
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+  }
+
+  // Code: identifiers and GEDCOM are the only mono in Epoch.
+
+  code,
+  kbd,
+  samp {
+    font-family: $mono;
+    font-size: 0.875em;
+  }
+
+  :not(pre) > code {
+    padding: 0.1em 0.35em;
+    border: 1px solid $stone-rule;
+    border-radius: 6px;
+    background: $stone-shelf;
+    color: $stone-ink;
+    overflow-wrap: anywhere;
+  }
+
+  pre {
+    overflow-x: auto;
+    padding: 0.875rem 1rem;
+    border: 1px solid $stone-rule;
+    border-radius: 12px;
+    background: $field-white;
+    color: $stone-ink;
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    tab-size: 2;
+
+    code {
+      font-size: inherit;
+    }
+  }
+
+  div.highlighter-rouge,
+  figure.highlight {
+    margin: 0 0 1rem;
+
+    pre {
+      margin: 0;
+    }
+  }
+
+  // Tables are the report panel: white, 12px, scrolling inside itself on a phone.
+
+  table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid $stone-rule;
+    border-radius: 12px;
+    border-spacing: 0;
+    border-collapse: separate;
+    background: $field-white;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  th {
+    padding: 0.625rem 0.75rem;
+    border-bottom: 1px solid $stone-rule;
+    color: $stone-text;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+
+  td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid $stone-rule;
+    color: $stone-body;
+    vertical-align: top;
+  }
+
+  td a,
+  td code {
+    white-space: nowrap; // short identifiers (ADR-001.md) read badly split at the hyphen
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  tbody tr:hover td {
+    background: $stone-wash;
+  }
+}
+
+// Rouge: a muted palette from the existing inks, so code never adds a second accent.
+
+.highlight {
+  .c,
+  .c1,
+  .cm,
+  .cs,
+  .cp,
+  .ch,
+  .cd {
+    color: $stone-quiet;
+    font-style: italic;
+  }
+
+  .k,
+  .kd,
+  .kn,
+  .kr,
+  .kt,
+  .kc,
+  .kp,
+  .ow,
+  .nt {
+    color: $emerald-deep;
+    font-weight: 600;
+  }
+
+  .s,
+  .s1,
+  .s2,
+  .sb,
+  .sc,
+  .sd,
+  .se,
+  .sh,
+  .si,
+  .sx,
+  .sr,
+  .ss,
+  .dl {
+    color: $amber-ink;
+  }
+
+  .m,
+  .mi,
+  .mf,
+  .mh,
+  .mo,
+  .il {
+    color: $union-gilt;
+  }
+
+  .nf,
+  .fm,
+  .nc,
+  .nn,
+  .na {
+    color: $stone-ink;
+    font-weight: 600;
+  }
+
+  .o,
+  .p {
+    color: $stone-text;
+  }
+
+  .gd {
+    background: #fef2f2;
+    color: #7f1d1d;
+  }
+
+  .gi {
+    background: $emerald-wash;
+    color: $emerald-deep;
+  }
+
+  .err {
+    color: #b91c1c;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+// On paper the cream falls away: black on white, chrome gone, links as plain text.
+
+@media print {
+  @page {
+    margin: 15mm;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+    font-size: 10.5pt;
+  }
+
+  .site-header,
+  .site-footer,
+  .skip-link {
+    display: none;
+  }
+
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+
+  .prose {
+    h1,
+    h2,
+    h3,
+    strong,
+    a {
+      color: #000;
+    }
+
+    h2,
+    h3 {
+      break-after: avoid;
+    }
+
+    pre,
+    table,
+    blockquote {
+      break-inside: avoid;
+      border-color: #d6d3d1;
+      background: #fff;
+    }
+
+    table {
+      display: table;
+      width: 100%;
+      border-radius: 0;
+    }
+  }
+}
