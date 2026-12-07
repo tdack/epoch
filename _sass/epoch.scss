@@ -60,7 +60,7 @@ body {
   color: $stone-body;
   font-family: $sans;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-  // Docs are read, not scanned: a step up from the app's 0.875rem, as reports are.
+  // Deliberate docs-site deviation from the app's 0.875rem: long-form reading, ~75 characters a line.
   font-size: 1rem;
   line-height: 1.65;
   accent-color: $emerald;
@@ -185,6 +185,12 @@ body {
   font-size: 0.875rem;
   scrollbar-width: none;
 
+  @media (max-width: ($sm - 1px)) {
+    padding-right: 2rem;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+  }
+
   @media (min-width: $sm) {
     padding: 0 1.5rem 0.5rem;
   }
@@ -210,6 +216,10 @@ body {
     &[aria-current='page'] {
       background: $emerald;
       color: $vellum;
+
+      &:focus-visible {
+        outline-color: $vellum;
+      }
     }
   }
 }
@@ -220,6 +230,17 @@ body {
     display: inline-flex;
     align-items: center;
     min-height: 2.75rem;
+  }
+}
+
+// A short landscape phone cannot spare a sticky header.
+@media (max-height: 32rem) {
+  .site-header {
+    position: static;
+  }
+
+  html {
+    scroll-padding-top: 1rem;
   }
 }
 
@@ -238,8 +259,7 @@ body {
 .site-footer {
   max-width: $column;
   margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
-  border-top: 1px solid $stone-rule;
+  padding: 0 1rem 3rem;
   color: $stone-quiet;
   font-size: 0.75rem;
 
@@ -249,6 +269,8 @@ body {
 
   p {
     margin: 0;
+    padding-top: 1.5rem;
+    border-top: 1px solid $stone-rule;
   }
 
   a {
@@ -294,6 +316,13 @@ body {
     padding-top: 1.25rem;
     border-top: 1px solid $stone-rule;
     font-size: 1.125rem;
+  }
+
+  // An ADR opens straight into "## Status": no rule directly under the title.
+  h1 + h2 {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
   }
 
   h3 {
@@ -366,15 +395,18 @@ body {
     font-weight: 600;
   }
 
+  // Underlined at rest: emerald on stone body is under 3:1, so colour alone cannot mark a link.
   a {
     color: $emerald;
     font-weight: 500;
-    text-decoration: none;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: rgba($emerald, 0.4);
+    text-underline-offset: 2px;
     border-radius: 2px;
 
     &:hover {
-      text-decoration: underline;
-      text-underline-offset: 2px;
+      text-decoration-color: currentColor;
     }
   }
 
@@ -491,9 +523,15 @@ body {
 
   td {
     padding: 0.5rem 0.75rem;
-    border-bottom: 1px solid $stone-rule;
+    border-bottom: 1px solid $stone-shelf;
     color: $stone-body;
+    font-variant-numeric: tabular-nums;
     vertical-align: top;
+  }
+
+  td:first-child {
+    color: $stone-ink;
+    font-weight: 500;
   }
 
   td a,
@@ -503,10 +541,6 @@ body {
 
   tbody tr:last-child td {
     border-bottom: 0;
-  }
-
-  tbody tr:hover td {
-    background: $stone-wash;
   }
 }
 
@@ -638,15 +672,41 @@ body {
     pre,
     table,
     blockquote {
-      break-inside: avoid;
       border-color: #d6d3d1;
       background: #fff;
+    }
+
+    blockquote,
+    tr {
+      break-inside: avoid;
+    }
+
+    pre {
+      overflow: visible;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 8.5pt;
     }
 
     table {
       display: table;
       width: 100%;
       border-radius: 0;
+      font-size: 9.5pt;
+    }
+
+    thead {
+      display: table-header-group;
+    }
+
+    a {
+      text-decoration: none;
+    }
+
+    a[href^='http']::after {
+      content: ' <' attr(href) '>';
+      font-size: 0.85em;
+      overflow-wrap: anywhere;
     }
   }
 }

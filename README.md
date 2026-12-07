@@ -20,6 +20,10 @@ plugins:
 | `epoch_nav` | Section tabs: `title`, `url`, and an optional `match` path prefix that also marks the tab current |
 | `epoch_repo`, `epoch_branch`, `epoch_source_dir` | The GitHub link and each page's "View this page's source" link |
 
+## Type size
+
+Body prose is 1rem, a deliberate step up from the app's 0.875rem for long-form reading. Headings keep the app's 1.5rem ceiling.
+
 ## Layouts
 
 `default` wraps every page. `page` and `home` are aliases so `jekyll-default-layout` picks the
