@@ -1,0 +1,50 @@
+# GitHub Pages config for the docs site. The theme lives on the epoch-jekyll-theme branch of this repo.
+title: Epoch
+tagline: Documentation
+description: Design, architecture and decisions for Epoch, a private family history on Cloudflare.
+lang: en-AU
+
+remote_theme: tdack/epoch@epoch-jekyll-theme
+
+plugins:
+  - jekyll-remote-theme
+  - jekyll-optional-front-matter
+  - jekyll-relative-links
+  - jekyll-titles-from-headings
+  - jekyll-default-layout
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+
+relative_links:
+  enabled: true
+  collections: false
+
+titles_from_headings:
+  strip_title: false
+
+# Used by the theme: the source link in the footer and the section tabs.
+epoch_repo: tdack/epoch
+epoch_branch: main
+epoch_source_dir: docs
+epoch_nav:
+  - title: Overview
+    url: /
+  - title: Architecture
+    url: /architecture.html
+  - title: Decisions
+    url: /decisions.html
+    match: /adr/
+  - title: Backlog
+    url: /backlog.html
+  - title: Development
+    url: /development.html
+  - title: GEDCOM extensions
+    url: /gedcom-extensions.html
+  - title: Query plans
+    url: /query-plans.html
+  - title: Archive
+    url: /archive/
+    match: /archive/
