@@ -20,7 +20,7 @@ describe('POST /api/csp-report rate limit', () => {
 	it('accepts a report under the limit, counting by client address', async () => {
 		const limiter = new FakeRateLimit(1);
 		expect((await report(limiter)).status).toBe(204);
-		expect(limiter.keys).toEqual(['203.0.113.7']);
+		expect(limiter.keys).toEqual(['CSP_REPORT_RATE_LIMIT|203.0.113.7']);
 	});
 
 	it('answers 429 with Retry-After over the limit', async () => {

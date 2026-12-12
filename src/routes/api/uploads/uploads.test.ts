@@ -127,13 +127,13 @@ describe('POST /api/uploads', () => {
 		const env = { UPLOAD_RATE_LIMIT: uploads, IMPORT_RATE_LIMIT: imports };
 		const media = await createUpload(event(owner, createRequest(mediaBody(5)), {}, env));
 		expect(media.status).toBe(429);
-		expect(uploads.keys).toEqual([owner.userId]);
+		expect(uploads.keys).toEqual([`UPLOAD_RATE_LIMIT|${owner.userId}`]);
 		expect(imports.keys).toEqual([]);
 		const gdz = await createUpload(
 			event(owner, createRequest({ ...mediaBody(5), purpose: 'gedzip_import' }), {}, env)
 		);
 		expect(gdz.status).toBe(429);
-		expect(imports.keys).toEqual([owner.userId]);
+		expect(imports.keys).toEqual([`IMPORT_RATE_LIMIT|${owner.userId}`]);
 	});
 
 	it('refuses a size over the cap and a body that is not valid', async () => {

@@ -118,7 +118,7 @@ describe.each([
 		expect(response.status).toBe(429);
 		expect(response.headers.get('Retry-After')).toBe('60');
 		expect(((await response.json()) as { code: string }).code).toBe('RATE_LIMITED');
-		expect(limiter.keys).toEqual([actors.owner.context.user.id]);
+		expect(limiter.keys).toEqual([`IMPORT_RATE_LIMIT|${actors.owner.context.user.id}`]);
 	});
 
 	it('goes on to the normal checks under the limit', async () => {
