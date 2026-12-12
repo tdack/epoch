@@ -12,6 +12,7 @@ export interface PlatformBindings {
 	GEDCOM_EXPORT_WORKFLOW?: Workflow<GedcomExportPayload>;
 	PLACE_MATCH_WORKFLOW?: Workflow<PlaceMatchPayload>;
 	PUBLIC_READ_RATE_LIMIT?: RateLimit;
+	GEO_RATE_LIMIT?: RateLimit;
 	// shortcut: both are Worker secrets, not setup-managed vars, so only installs that store them are
 	// gated (ADR-084); move the site key into setup's deploy values if Turnstile becomes a setup step.
 	/** Set turns the anonymous public-read challenge on. */

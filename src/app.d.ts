@@ -40,11 +40,12 @@ declare global {
 				GEDCOM_IMPORT_WORKFLOW?: Workflow<ImportQueueMessage>;
 				GEDCOM_EXPORT_WORKFLOW?: Workflow<GedcomExportPayload>;
 				PLACE_MATCH_WORKFLOW?: Workflow<PlaceMatchPayload>;
-				/** The four below are absent in unit tests and bare previews; a missing one allows the request (ADR-066). */
+				/** The five below are absent in unit tests and bare previews; a missing one allows the request (ADR-066). */
 				UPLOAD_RATE_LIMIT?: RateLimit;
 				IMPORT_RATE_LIMIT?: RateLimit;
 				CSP_REPORT_RATE_LIMIT?: RateLimit;
 				PUBLIC_READ_RATE_LIMIT?: RateLimit;
+				GEO_RATE_LIMIT?: RateLimit;
 				/** Absent in unit tests and bare previews; invitations are then saved but not emailed. */
 				EMAIL?: SendEmail;
 				/** Set by setup alongside `EMAIL`; the one address its `allowed_sender_addresses` names. */

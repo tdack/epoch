@@ -16,11 +16,22 @@ export const UPLOAD_RATE_LIMIT_PER_MINUTE = 60;
 export const IMPORT_RATE_LIMIT_PER_MINUTE = 10;
 export const CSP_REPORT_RATE_LIMIT_PER_MINUTE = 60;
 export const PUBLIC_READ_RATE_LIMIT_PER_MINUTE = 600;
+/** Photon searches, per user: typing suggests a place every few characters, so this is generous. */
+export const GEO_RATE_LIMIT_PER_MINUTE = 30;
 
 /** The window every binding uses; Workers Rate Limiting allows only 10 or 60 seconds. */
 export const RATE_LIMIT_PERIOD_SECONDS = 60;
 
 const warnedMissing = new Set<string>();
+
+/**
+ * A limiter key names a binding and a principal, but a Workers Rate Limiting binding applies its
+ * limit to every key it is given. So one user sharing a budget with others needs their own named
+ * binding (ADR-066); a limiter passed a per-user key and expected to divide its budget is wrong.
+ */
+function budgetOwner(bindingName: string, key: string): string {
+	return `${bindingName}|${key}`;
+}
 
 interface RateLimitCheck {
 	/** The binding from the platform env; undefined when the deployment has none. */
@@ -49,7 +60,7 @@ export async function enforceRateLimit(check: RateLimitCheck): Promise<void> {
 		}
 		return;
 	}
-	const outcome = await check.binding.limit({ key: check.key });
+	const outcome = await check.binding.limit({ key: budgetOwner(check.bindingName, check.key) });
 	if (!outcome.success) throw new RateLimitedError(check.message, RATE_LIMIT_PERIOD_SECONDS);
 }
 

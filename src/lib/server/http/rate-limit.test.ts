@@ -6,6 +6,7 @@ import { errorResponse } from './error-response';
 import {
 	CSP_REPORT_RATE_LIMIT_PER_MINUTE,
 	enforceRateLimit,
+	GEO_RATE_LIMIT_PER_MINUTE,
 	IMPORT_RATE_LIMIT_PER_MINUTE,
 	PUBLIC_READ_RATE_LIMIT_PER_MINUTE,
 	RATE_LIMIT_PERIOD_SECONDS,
@@ -29,7 +30,7 @@ describe('enforceRateLimit', () => {
 	it('passes a request under the limit, counting it by key', async () => {
 		const binding = new FakeRateLimit(1);
 		await expect(enforceRateLimit(check(binding))).resolves.toBeUndefined();
-		expect(binding.keys).toEqual(['user-1']);
+		expect(binding.keys).toEqual(['TEST_RATE_LIMIT|user-1']);
 	});
 
 	it('throws a 429 error carrying the retry delay once over the limit', async () => {
@@ -72,7 +73,8 @@ describe('wrangler.jsonc ratelimits', () => {
 		['UPLOAD_RATE_LIMIT', UPLOAD_RATE_LIMIT_PER_MINUTE],
 		['IMPORT_RATE_LIMIT', IMPORT_RATE_LIMIT_PER_MINUTE],
 		['CSP_REPORT_RATE_LIMIT', CSP_REPORT_RATE_LIMIT_PER_MINUTE],
-		['PUBLIC_READ_RATE_LIMIT', PUBLIC_READ_RATE_LIMIT_PER_MINUTE]
+		['PUBLIC_READ_RATE_LIMIT', PUBLIC_READ_RATE_LIMIT_PER_MINUTE],
+		['GEO_RATE_LIMIT', GEO_RATE_LIMIT_PER_MINUTE]
 	])('%s agrees with its constant', (name, perMinute) => {
 		expect(byName[name]).toEqual({ limit: perMinute, period: RATE_LIMIT_PERIOD_SECONDS });
 	});
