@@ -175,12 +175,16 @@ export function checkPrivacyLeaks(rows: TreeRows, cutoff: string): QualityFindin
 	const people = new Map(rows.individuals.map((p) => [p.id, p]));
 	// Each private person under every name they have, indexed by the surname word the phrase ends in.
 	const bySurnameWord = new Map<string, Array<{ id: string; phrase: string }>>();
+	const seenName = new Set<string>();
 	const addName = (id: string, given: string | null, surname: string | null) => {
 		const phrase = phraseOf(given, surname);
 		if (!phrase) return;
+		const seen = `${id}|${phrase}`;
+		if (seenName.has(seen)) return;
+		seenName.add(seen);
 		const last = wordsOf(phrase).at(-1)!;
 		const list = bySurnameWord.get(last) ?? [];
-		if (!list.some((n) => n.id === id && n.phrase === phrase)) list.push({ id, phrase });
+		list.push({ id, phrase });
 		bySurnameWord.set(last, list);
 	};
 	for (const id of hidden) {
@@ -203,21 +207,32 @@ export function checkPrivacyLeaks(rows: TreeRows, cutoff: string): QualityFindin
 	// What a viewer with no say of their own may read: attachments of visible subjects and the notes
 	// and sources those make visible.
 	const visible = maskRows(rows, cutoff, false, null).rows;
+	// The row an attachment's subject owns, looked up once rather than scanning the tree per attachment.
+	const namesById = new Map(rows.personNames.map((n) => [n.id, n]));
+	const eventsById = new Map(rows.events.map((e) => [e.id, e]));
+	const linksById = new Map(rows.parentChild.map((l) => [l.id, l]));
+	const attachmentsByNote = new Map<string, NoteAttachmentRow[]>();
+	for (const a of visible.noteAttachments) {
+		if (!a.noteId) continue;
+		const list = attachmentsByNote.get(a.noteId) ?? [];
+		list.push(a);
+		attachmentsByNote.set(a.noteId, list);
+	}
 	/** The person a note on a person-owned subject is about, so a note about someone is not a leak of them. */
 	const ownersOf = (a: NoteAttachmentRow): Set<string> => {
 		switch (a.subjectKind) {
 			case 'person':
 				return new Set([a.subjectId]);
 			case 'name': {
-				const n = rows.personNames.find((x) => x.id === a.subjectId);
+				const n = namesById.get(a.subjectId);
 				return new Set(n ? [n.personId] : []);
 			}
 			case 'event': {
-				const e = rows.events.find((x) => x.id === a.subjectId);
+				const e = eventsById.get(a.subjectId);
 				return new Set(e?.entityType === 'INDIVIDUAL' ? [e.entityId] : []);
 			}
 			case 'parent_child': {
-				const l = rows.parentChild.find((x) => x.id === a.subjectId);
+				const l = linksById.get(a.subjectId);
 				return new Set(l ? [l.parentId, l.childId] : []);
 			}
 			default:
@@ -251,7 +266,7 @@ export function checkPrivacyLeaks(rows: TreeRows, cutoff: string): QualityFindin
 				);
 	}
 	for (const note of visible.notes) {
-		const uses = visible.noteAttachments.filter((a) => a.noteId === note.id);
+		const uses = attachmentsByNote.get(note.id) ?? [];
 		for (const id of named(note.text))
 			// A shared note is visible because something visible uses it; if the only use is by the
 			// person it names, it would not be visible, so any use that survives is somewhere else.

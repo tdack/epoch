@@ -160,6 +160,28 @@ describe('what the privacy-leak rules fire on', () => {
 			).filter((f) => f.rule !== 'public_override_likely_living')
 		).toEqual([]);
 	});
+
+	it('stays fast when many notes and private names are attached to the same tree', async () => {
+		const rows = await new ChangeStore(t.db).loadRows(treeId);
+		const cutoff = livingCutoff(NOW, 110);
+		// A thousand copies of the fixture's own rows: still the same shape, but every attachment now
+		// has a thousand siblings to be mistaken for.
+		const many = {
+			...rows,
+			noteAttachments: Array.from({ length: 1000 }).flatMap((_, i) =>
+				rows.noteAttachments.map((a) => ({ ...a, id: `${a.id}-${i}` }))
+			),
+			notes: Array.from({ length: 1000 }).flatMap((_, i) =>
+				rows.notes.map((n) => ({ ...n, id: `${n.id}-${i}` }))
+			)
+		};
+		const started = Date.now();
+		const found = checkPrivacyLeaks(many, cutoff).filter(
+			(f) => f.rule === 'note_names_private_person'
+		);
+		expect(Date.now() - started).toBeLessThan(5000);
+		expect(found.length).toBeGreaterThan(0);
+	});
 });
 
 // Each undated person is kept private by their own facts; only their relatives' dates differ.
