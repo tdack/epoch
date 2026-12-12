@@ -152,6 +152,25 @@ describe('GEDCOM 5.5.1 Parser and Serializer', () => {
 		expect(reParsed.families).toHaveLength(1);
 	});
 
+	it('keeps every CHIL line of a partnerless family, and stays fast with many of them', () => {
+		const children = Array.from(
+			{ length: 1000 },
+			(_, i) => `0 @C${i}@ INDI\n1 NAME Child${i} /Doe/`
+		).join('\n');
+		const childLines = Array.from({ length: 1000 }, (_, i) => `1 CHIL @C${i}@\n2 _X note`).join(
+			'\n'
+		);
+		const gedcom = `0 HEAD\n${children}\n0 @F1@ FAM\n${childLines}\n0 TRLR`;
+		const started = Date.now();
+		const parsed = parseGedcom(gedcom);
+		expect(Date.now() - started).toBeLessThan(5000);
+		// The family keeps no children; each CHIL line, with what hangs under it, is preserved.
+		expect(parsed.families[0]!.children).toEqual([]);
+		const kept = parsed.preserved.filter((p) => p.xref === '@F1@');
+		expect(kept).toHaveLength(1000);
+		expect(kept[0]!.lines).toEqual(['1 CHIL @C0@', '2 _X note']);
+	});
+
 	it('preserves unmodeled GEDCOM structures verbatim for export', () => {
 		const gedcomWithCustomTags = `0 HEAD
 1 SOUR TEST

@@ -23,7 +23,7 @@ import {
 } from '../db/schema';
 import { dateColumnsFor } from '../domain/date-columns';
 import { nameMarkerLines } from '../gedcom/name-value';
-import type { ParsedGedcomData } from '../gedcom/parser';
+import type { ParsedFamily, ParsedGedcomData } from '../gedcom/parser';
 import { treeScopedId } from '../gedcom/import-preview';
 import { CITATION_SUBJECT_KINDS } from '../../shared/evidence';
 import type { CitationTarget } from './gedcom-evidence-writer';
@@ -130,6 +130,12 @@ export async function importNeutralModel(
 	}
 
 	const nameRows: Array<typeof personNames.$inferInsert> = [];
+	// Every family the file has, by its own XREF and by any it was merged under, looked up once.
+	const familyByXref = new Map<string, ParsedFamily>();
+	for (const f of parsed.families) {
+		familyByXref.set(f.id, f);
+		for (const alias of f.aliases ?? []) familyByXref.set(alias, f);
+	}
 	for (const ind of parsed.individuals) {
 		const personId = scoped(ind.id);
 		const existing = known.get(personId);
@@ -137,11 +143,7 @@ export async function importNeutralModel(
 		for (const name of ind.names ?? []) {
 			// The family a name came from, by its own XREF or one it was merged under. A note that names a family the
 			// file lacks stays as written, date and all, so export does not write it twice.
-			const family = name.unionXref
-				? parsed.families.find(
-						(f) => f.id === name.unionXref || f.aliases?.includes(name.unionXref!)
-					)
-				: undefined;
+			const family = name.unionXref ? familyByXref.get(name.unionXref) : undefined;
 			const extra = [
 				...nameMarkerLines(name),
 				...(!family && name.changeNoteLine ? [name.changeNoteLine, ...name.extra] : name.extra)

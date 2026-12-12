@@ -273,4 +273,26 @@ describe('when a name came into use, and from which partnership', () => {
 		const out = buildGedcom551String(await getTreeExportData(t.d1, treeId));
 		expect(out.match(/Name in use/g)).toHaveLength(1);
 	});
+
+	it('resolves many family-note names against many families without scanning the file each time', async () => {
+		// A thousand families and a married name that points at the last of them: the writer used to
+		// scan every family per name.
+		const families = Array.from({ length: 1000 }, (_, i) => `0 @F${i}@ FAM\n1 WIFE @I1@`).join(
+			'\n'
+		);
+		const persons = Array.from(
+			{ length: 1000 },
+			(_, i) =>
+				`0 @P${i}@ INDI\n1 NAME A /B/\n1 NAME C /D/\n2 TYPE married\n2 NOTE Name in use through family @F${i}@.`
+		).join('\n');
+		const ged = `0 HEAD\n1 GEDC\n2 VERS 5.5.1\n${persons}\n${families}\n0 TRLR`;
+		const treeId = crypto.randomUUID();
+		const started = Date.now();
+		await importGedcomToDb(t.d1, treeId, ged, 'Many names');
+		expect(Date.now() - started).toBeLessThan(10_000);
+		const row = (await t.db.select().from(personNames).all()).find(
+			(n) => n.personId === `${treeId}:@P999@` && n.type === 'married'
+		)!;
+		expect(row.unionId).not.toBeNull();
+	});
 });

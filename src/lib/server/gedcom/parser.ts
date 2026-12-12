@@ -987,8 +987,12 @@ export function parseGedcom(rawContent: string, options: ParseOptions = {}): Par
 			// A child is held by a link to a parent, so a family with no partner has nowhere to keep one.
 			// The CHIL lines stay as written rather than the children vanishing from the family.
 			if (partners.length === 0 && children.length > 0) {
+				// Indexed once: a partnerless family with many CHIL lines would otherwise scan every
+				// kept line per child.
+				const keptLineOf = new Map<string, { key: string; lines: string[] }>();
+				for (const l of linkLines) if (!keptLineOf.has(l.key)) keptLineOf.set(l.key, l);
 				for (const child of children.splice(0)) {
-					const kept = linkLines.find((l) => l.key === `CHIL ${child.childId}`);
+					const kept = keptLineOf.get(`CHIL ${child.childId}`);
 					preserved.push({ xref: id, lines: kept?.lines ?? [`1 CHIL ${child.childId}`] });
 				}
 			} else {
