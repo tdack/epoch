@@ -658,6 +658,11 @@ export class MediaService {
 	 * Storage the caller may see. Per-tree totals go to editors and above of each tree; the install
 	 * total goes to the install owner alone. Both come from one listing of R2, because the quota
 	 * refusal reads R2 too: a figure from D1 would disagree with it for rows that predate sizes.
+	 *
+	 * The listing is skipped when the caller would see nothing from it: R2's `list` is a billed Class
+	 * A operation over every object, so a viewer hammering this endpoint would pay the whole bucket
+	 * per request. With no manageable tree and no install total there is no number to show, and the
+	 * answer is the same empty DTO that listing would have produced.
 	 */
 	async usage(
 		context: AuthenticatedContext,
@@ -666,20 +671,22 @@ export class MediaService {
 	): Promise<FileUsageDto> {
 		requireRealUser(context);
 		const trees = await this.callerTrees(context);
-		const { total, byTree } = await storedBytesByTree(bucket);
 		const manageable = [...trees]
 			.filter(([, access]) => access.role !== null && isActionAllowed(access.role, 'media:manage'))
-			.filter(([id]) => treeId === undefined || id === treeId)
-			.map(([id, access]) => ({
-				treeId: id,
-				treeName: access.name,
-				storedBytes: byTree.get(id) ?? 0,
-				limitBytes: MAX_TREE_MEDIA_BYTES
-			}))
-			.sort((a, b) => a.treeName.localeCompare(b.treeName));
+			.filter(([id]) => treeId === undefined || id === treeId);
+		const isInstallOwner = context.user.isInstallOwner === true;
+		if (manageable.length === 0 && !isInstallOwner) return { trees: [], installBytes: null };
+		const { total, byTree } = await storedBytesByTree(bucket);
 		return {
-			trees: manageable,
-			installBytes: context.user.isInstallOwner === true ? total : null
+			trees: manageable
+				.map(([id, access]) => ({
+					treeId: id,
+					treeName: access.name,
+					storedBytes: byTree.get(id) ?? 0,
+					limitBytes: MAX_TREE_MEDIA_BYTES
+				}))
+				.sort((a, b) => a.treeName.localeCompare(b.treeName)),
+			installBytes: isInstallOwner ? total : null
 		};
 	}
 
