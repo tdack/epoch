@@ -44,7 +44,7 @@ async function viewerOfNewTree(label: string) {
 }
 
 describe('request round-trip budget', () => {
-	it('admits a returning member in one round trip, then none from the cache', async () => {
+	it('admits a returning member in one round trip, plus the never-cached owner read', async () => {
 		const { db: countedDb, counts } = countingD1(t.d1);
 		const member = await createTestUser(t.db, 'admission');
 		await createTestTree(t.db, member);
@@ -62,11 +62,14 @@ describe('request round-trip budget', () => {
 		resetCounts(counts);
 
 		expect((await resolveUser(countedDb, identity, options)).user).not.toBeNull();
-		expect(counts.roundTrips).toBe(1);
+		// The admission batch and the `install_meta` owner read, which is never cached so a handover
+		// bites at once (ADR-085 amended for X-95fcb3e9d8).
+		expect(counts.roundTrips).toBe(2);
 
 		resetCounts(counts);
 		await resolveUser(countedDb, identity, options);
-		expect(counts.roundTrips).toBe(0);
+		// A cache hit still costs the one owner read and nothing more.
+		expect(counts.roundTrips).toBe(1);
 	});
 
 	it('resolves a tree scope asked three times in one request in three reads', async () => {

@@ -586,9 +586,11 @@ After the admission batch, the admission cache and the per-request tree-scope me
 
 | Case | Round trips |
 |---|---|
-| Sign-in check, returning member, cold isolate | 1 |
-| Sign-in check, returning member, within 60 s on the same isolate | 0 |
+| Sign-in check, returning member, cold isolate | 2 |
+| Sign-in check, returning member, within 60 s on the same isolate | 1 |
 | Tree scope asked three times in one request (segment, membership, settings once each) | 3 |
 | The same without a request memo (jobs, workflows) | 6 |
 
 `query-budget.test.ts` now enforces these, so a change that adds a sequential read fails the gate.
+The one round trip that always reaches D1 is the `install_meta` owner read: `isInstallOwner` is never
+cached, so an ownership handover bites on the next request (ADR-085, audit X-95fcb3e9d8).

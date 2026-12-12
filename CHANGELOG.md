@@ -17,6 +17,11 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   so junk-key requests can neither delay the adoption of a genuinely rotated signing key nor force
   an outbound fetch on every request. A saturated Photon queue now leaves a place-match batch
   retryable instead of failing the whole run.
+- **A handed-over install owner loses install admin on the next request, not up to a minute later.**
+  `isInstallOwner` is no longer carried by the 60-second admission cache; it is re-read from
+  `install_meta` on every signed-in request. Ownership is handed over out-of-band (`tools/setup`
+  updates `install_meta.owner_email` from the operator's CLI), with no route on the Worker that could
+  clear a cache, so the previous owner could otherwise keep install-wide access for the TTL.
 - **Family group sheets no longer expose vitals of private placeholders.** `privacyOf` now reads
   the `isPrivate` flag a record already carries instead of returning constant `false`, so masked
   graph placeholders keep `isPrivate: true` when summarised and the group sheet withholds their

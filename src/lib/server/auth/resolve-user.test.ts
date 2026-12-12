@@ -160,7 +160,7 @@ describe('resolveUser', () => {
 		});
 	});
 
-	it('admits a returning member in one D1 round trip', async () => {
+	it('admits a returning member in one D1 round trip, plus the never-cached owner check', async () => {
 		const member = await createTestUser(t.db, 'returning');
 		await createTestTree(t.db, member);
 		const identity = {
@@ -176,8 +176,9 @@ describe('resolveUser', () => {
 		const counting = countRoundTrips(t.d1);
 		const again = await resolveUser(counting.d1, identity, asOwnerless);
 		expect(again.user?.id).toBe(member.userId);
-		// It was four reads in a row before they were batched.
-		expect(counting.count()).toBe(1);
+		// Admission is one batched read, plus the `install_meta` owner read that is never cached so an
+		// ownership handover bites at once (it used to be four reads in a row before they were batched).
+		expect(counting.count()).toBe(2);
 	});
 
 	it('turns a stranger away and stores nothing about them', async () => {
@@ -277,20 +278,42 @@ describe('the admission cache', () => {
 	}
 	const at = (offsetMs: number) => ({ ...asOwnerless, now: new Date(NOW.getTime() + offsetMs) });
 
-	it('serves a second sign-in within the TTL with no D1 round trip', async () => {
+	it('serves a second sign-in within the TTL with only the owner re-read, not the admission', async () => {
 		const { member, identity } = await signedInMember('cached');
 		const counting = countRoundTrips(t.d1);
 		const again = await resolveUser(counting.d1, identity, at(ADMISSION_CACHE_TTL_MS - 1));
 		expect(again.user).toMatchObject({ id: member.userId, isInstallOwner: false });
 		expect(again.user?.isNewUser).toBeUndefined();
-		expect(counting.count()).toBe(0);
+		// The admission is served from the cache; only the `install_meta` owner check reaches D1.
+		expect(counting.count()).toBe(1);
+	});
+
+	it('re-reads the owner each request, so a handover drops install ownership on the next hit', async () => {
+		await withOwner('first@epoch.test', async () => {
+			const identity = { accessSub: 'sub-handover', email: 'first@epoch.test', name: 'First' };
+			// Admitted as owner on the first request, which fills the cache for later hits.
+			const first = await resolveUser(t.d1, identity, at(0));
+			expect(first.user?.isInstallOwner).toBe(true);
+			// A member too, so they stay admitted after the handover and the cache-hit path is exercised.
+			await createTestTree(t.db, {
+				userId: first.user!.id,
+				context: { user: first.user!, correlationId: 'c' }
+			});
+			await resolveUser(t.d1, identity, at(500));
+			// The operator hands ownership over from the CLI, out of band, with no route to clear a
+			// cache: the old owner's cached admission must not keep `isInstallOwner` for the TTL.
+			await t.db.update(installMeta).set({ ownerEmail: 'second@epoch.test' });
+			const cached = await resolveUser(t.d1, identity, at(1_000));
+			expect(cached.user?.isInstallOwner).toBe(false);
+		});
 	});
 
 	it('reads again once the TTL has passed', async () => {
 		const { identity } = await signedInMember('expired');
 		const counting = countRoundTrips(t.d1);
 		await resolveUser(counting.d1, identity, at(ADMISSION_CACHE_TTL_MS));
-		expect(counting.count()).toBe(1);
+		// The stale admission is re-read (the batch), plus the owner read.
+		expect(counting.count()).toBe(2);
 	});
 
 	it('never outlives the token it was computed under', async () => {
@@ -304,7 +327,8 @@ describe('the admission cache', () => {
 		await resolveUser(t.d1, identity, { ...at(0), tokenExpiresAtMs: NOW.getTime() + 5_000 });
 		const counting = countRoundTrips(t.d1);
 		await resolveUser(counting.d1, identity, at(5_000));
-		expect(counting.count()).toBe(1);
+		// The token expired, so the admission is re-read (the batch), plus the owner read.
+		expect(counting.count()).toBe(2);
 	});
 
 	it('reads again when Access reports a different email or name', async () => {
@@ -356,10 +380,11 @@ describe('the admission cache', () => {
 		const counting = countRoundTrips(t.d1);
 		const second = await resolveUser(counting.d1, identity, at(1_000));
 		expect(second.user?.isNewUser).toBeUndefined();
-		// The invitation was spent and the row exists, so this one is a plain read, then cached.
-		expect(counting.count()).toBe(1);
+		// The invitation was spent and the row exists, so this is the admission batch plus the owner read.
+		expect(counting.count()).toBe(2);
 		await resolveUser(counting.d1, identity, at(2_000));
-		expect(counting.count()).toBe(1);
+		// Then only the owner read, the admission now cached.
+		expect(counting.count()).toBe(3);
 	});
 
 	it('reads again after forgetAdmission', async () => {
@@ -367,7 +392,7 @@ describe('the admission cache', () => {
 		forgetAdmission(identity.accessSub);
 		const counting = countRoundTrips(t.d1);
 		await resolveUser(counting.d1, identity, at(1_000));
-		expect(counting.count()).toBe(1);
+		expect(counting.count()).toBe(2);
 	});
 
 	it('keeps the Access picture per request, not from the cache', async () => {

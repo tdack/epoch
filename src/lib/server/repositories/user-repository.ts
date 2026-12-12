@@ -32,24 +32,35 @@ export class UserRepository {
 	 * invitation, which is redeemed here: a person invited to a tree takes it up the next time they are
 	 * seen, not only the first (ADR-016).
 	 *
+	 * `isInstallOwner` is computed here because it is how an owner with no membership is admitted,
+	 * but it is never trusted from the admission cache: `resolveUser` re-reads `install_meta` on every
+	 * request and overwrites it, because ownership moves out-of-band (`tools/setup`) with no route to
+	 * clear a cache, so a cached copy would let a handed-over owner act as install owner for the TTL.
+	 *
 	 * Admission is decided before anything is written, so a stranger Access lets through leaves no
 	 * `users` row behind: their address is personal data Epoch has no use for. A known user who no
 	 * longer holds a membership keeps their row (change history points at it) but is not updated.
 	 *
-	 * Everything the decision needs is read in one batch, so a returning member costs one D1 round
-	 * trip instead of four; this runs on every signed-in request. A new user has no membership, so
-	 * looking membership up through their (not yet existing) row is the same answer as by `sub`.
+	 * Pending invitations and the user row are read in one batch, so a returning member costs one D1
+	 * round trip instead of four; this runs on every signed-in request. A new user has no membership,
+	 * so looking membership up through their (not yet existing) row is the same answer as by `sub`.
+	 * The owner email is read on its own (`findInstallOwnerEmail`) or passed in, since it is needed
+	 * even on a cache hit where nothing else here runs.
 	 *
 	 * @param fallbackOwnerEmail Who owns the install while `install_meta` has no row; null for none.
 	 */
 	async admitFromAccess(
 		identity: AccessIdentity,
 		fallbackOwnerEmail: string | null,
-		now: Date
-	): Promise<(UserIdentity & { joined: JoinedInvitation[] }) | null> {
+		now: Date,
+		installOwnerEmail?: string | null
+	): Promise<(UserIdentity & { isInstallOwner: boolean; joined: JoinedInvitation[] }) | null> {
 		const members = new MemberRepository(this.db);
-		const [ownerRows, pending, userRows] = await this.db.batch([
-			new InstallRepository(this.db).ownerEmailQuery(),
+		const ownerEmail =
+			installOwnerEmail === undefined
+				? await this.findInstallOwnerEmail(fallbackOwnerEmail)
+				: installOwnerEmail;
+		const [pending, userRows] = await this.db.batch([
 			members.pendingQuery(identity.email, now),
 			this.db
 				.select({
@@ -65,10 +76,6 @@ export class UserRepository {
 				.where(eq(users.accessSub, identity.accessSub))
 				.limit(1)
 		]);
-		const ownerEmail =
-			ownerRows[0]?.ownerEmail.trim().toLowerCase() ??
-			fallbackOwnerEmail?.trim().toLowerCase() ??
-			null;
 		const isInstallOwner =
 			ownerEmail !== null && identity.email.trim().toLowerCase() === ownerEmail;
 		const existing = userRows[0];
@@ -83,6 +90,23 @@ export class UserRepository {
 			isInstallOwner,
 			...(identity.pictureUrl && { pictureUrl: identity.pictureUrl })
 		};
+	}
+
+	/**
+	 * The install owner's address, `install_meta`'s row or the fallback, lower-cased; null for neither.
+	 * Read fresh on every signed-in request: ownership is handed over out-of-band from the operator's
+	 * CLI, never through a route that could clear a cache, so this is never cached with the rest of
+	 * admission (a stale owner would keep install-wide admin for the TTL). `resolveUser` reads it once
+	 * and hands the answer to `admitFromAccess`, so admission does not read `install_meta` twice.
+	 *
+	 * @param fallbackOwnerEmail Who owns the install while `install_meta` has no row; null for none.
+	 */
+	async findInstallOwnerEmail(fallbackOwnerEmail: string | null): Promise<string | null> {
+		return (
+			(await new InstallRepository(this.db).findOwnerEmail()) ??
+			fallbackOwnerEmail?.trim().toLowerCase() ??
+			null
+		);
 	}
 
 	/** Whether the tree is the install's public one (ADR-041). One primary-key read. */

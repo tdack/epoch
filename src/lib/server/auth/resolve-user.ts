@@ -34,9 +34,12 @@ export interface ResolveOptions {
 export const ADMISSION_CACHE_TTL_MS = 60_000;
 const ADMISSION_CACHE_MAX_ENTRIES = 500;
 
+/** The cacheable part of an admission: everything except `isInstallOwner`, re-read each request. */
+type CacheableUser = Omit<UserIdentity, 'isInstallOwner'>;
+
 interface CachedAdmission {
 	/** Without `pictureUrl`, which comes from the token each time and is not a reason to re-read. */
-	user: UserIdentity;
+	user: CacheableUser;
 	/** What Access said when this was computed; a different email or name means a fresh read. */
 	email: string;
 	name: string | null | undefined;
@@ -47,6 +50,10 @@ interface CachedAdmission {
  * Admitted sign-ins only, per isolate, keyed by Access `sub`. Admission is the one lookup every
  * request repeats; tree membership, role and the private-people grant are deliberately not here,
  * services re-read them per request (`requireTreeScope`), so a role change or removal bites at once.
+ *
+ * `isInstallOwner` is not cached either, only re-read from `install_meta` on every request (below):
+ * ownership is handed over out-of-band from the operator's CLI, with no route that could clear a
+ * cache, so a cached owner would keep install-wide admin for up to the TTL.
  *
  * What it costs: a refusal is never cached and a request that redeems an invitation or creates the
  * row always runs fresh, but pending invitations are only seen on a fresh read. So someone already
@@ -107,6 +114,13 @@ export async function resolveUser(
 		};
 	}
 	const now = options.now ?? new Date();
+	const db = getDb(d1);
+	const users = new UserRepository(db);
+	// One read for every signed-in request outside the admission cache, but never cached itself
+	// (see above): a handover must bite on the next request, not up to a minute later. The same
+	// answer admits below, so the miss path does not read `install_meta` twice.
+	const ownerEmail = await users.findInstallOwnerEmail(options.fallbackOwnerEmail);
+	const isInstallOwner = ownerEmail !== null && identity.email.trim().toLowerCase() === ownerEmail;
 	const cached = admissionCache.get(identity.accessSub);
 	if (
 		cached &&
@@ -115,24 +129,29 @@ export async function resolveUser(
 		cached.name === identity.name
 	) {
 		return {
-			user: { ...cached.user, ...(identity.pictureUrl && { pictureUrl: identity.pictureUrl }) },
+			user: {
+				...cached.user,
+				isInstallOwner,
+				...(identity.pictureUrl && { pictureUrl: identity.pictureUrl })
+			},
 			notAdmitted: null
 		};
 	}
-	const db = getDb(d1);
-	const admitted = await new UserRepository(db).admitFromAccess(
+	const admitted = await users.admitFromAccess(
 		identity,
 		options.fallbackOwnerEmail,
-		now
+		now,
+		ownerEmail
 	);
 	if (admitted) {
 		const { joined, ...user } = admitted;
 		// Not when the row was just made or invitations were just taken up: those paths must run
 		// fresh each time they apply, and a hit must never claim `isNewUser`.
 		if (!user.isNewUser && joined.length === 0) {
-			const { pictureUrl: _picture, ...cacheable } = user;
+			// `pictureUrl` comes from the token and `isInstallOwner` is re-read each request, so
+			// neither belongs in the cache; the rest is stable until the email or name changes.
 			rememberAdmission(identity.accessSub, {
-				user: cacheable,
+				user: { id: user.id, accessSub: user.accessSub, email: user.email, name: user.name },
 				email: identity.email,
 				name: identity.name,
 				expiresAtMs: admissionExpiryMs(now.getTime(), options.tokenExpiresAtMs)
