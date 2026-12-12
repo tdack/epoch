@@ -57,8 +57,9 @@ interface Analysis {
 }
 
 function analyse(parsed: ParsedGedcomData): Analysis {
+	const people = new Map(parsed.individuals.map((p) => [p.id, p]));
 	const nameOf = (id: string) => {
-		const person = parsed.individuals.find((p) => p.id === id);
+		const person = people.get(id);
 		return [person?.givenName, person?.surname].filter(Boolean).join(' ') || id;
 	};
 	const partnerNames = (fam: ParsedFamily) => partnersOf(fam).map(nameOf);
@@ -74,6 +75,23 @@ function analyse(parsed: ParsedGedcomData): Analysis {
 		const key = partnerSetKey(partners);
 		byPartners.set(key, [...(byPartners.get(key) ?? []), fam]);
 	}
+
+	// Which families with two or more partners include a person as a partner, so the subset scan below
+	// is a lookup over the candidate families rather than every family for every one-partner family.
+	const fullFamiliesByPartner = new Map<string, ParsedFamily[]>();
+	for (const fam of parsed.families) {
+		const partners = partnersOf(fam);
+		if (partners.length < 2) continue;
+		for (const id of partners) {
+			const list = fullFamiliesByPartner.get(id) ?? [];
+			list.push(fam);
+			fullFamiliesByPartner.set(id, list);
+		}
+	}
+	const hasChild = (fam: ParsedFamily, ids: ReadonlySet<string>) => {
+		const present = new Set(fam.children.map((c) => c.childId));
+		return [...ids].every((id) => present.has(id));
+	};
 
 	for (const group of byPartners.values()) {
 		if (group.length < 2) continue;
@@ -91,8 +109,12 @@ function analyse(parsed: ParsedGedcomData): Analysis {
 		}
 
 		const bySignature = new Map<string, ParsedFamily[]>();
-		for (const fam of group)
-			bySignature.set(signatureOf(fam), [...(bySignature.get(signatureOf(fam)) ?? []), fam]);
+		for (const fam of group) {
+			const signature = signatureOf(fam);
+			const list = bySignature.get(signature) ?? [];
+			list.push(fam);
+			bySignature.set(signature, list);
+		}
 
 		const representatives: ParsedFamily[] = [];
 		for (const cluster of bySignature.values()) {
@@ -134,11 +156,8 @@ function analyse(parsed: ParsedGedcomData): Analysis {
 		const partners = partnersOf(fam);
 		if (partners.length !== 1) continue;
 		const children = new Set(fam.children.map((c) => c.childId));
-		const fuller = parsed.families.filter(
-			(other) =>
-				partnersOf(other).length > 1 &&
-				partnersOf(other).includes(partners[0]) &&
-				[...children].every((id) => other.children.some((c) => c.childId === id))
+		const fuller = (fullFamiliesByPartner.get(partners[0]!) ?? []).filter((other) =>
+			hasChild(other, children)
 		);
 		if (fuller.length > 0) {
 			possible.push({

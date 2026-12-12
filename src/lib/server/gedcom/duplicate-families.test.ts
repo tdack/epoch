@@ -146,6 +146,28 @@ describe('what counts as exact', () => {
 	});
 });
 
+describe('duplicate analysis stays linear in the size of the file', () => {
+	// A tree editor's import runs this on a sync request, so every kind of group that used to rescan
+	// the whole file is exercised at a size where a quadratic scan would not finish in time.
+	it('finishes for many one-partner families of one person and many families of one full couple', () => {
+		const lone = Array.from({ length: 1000 }, (_, i) =>
+			fam(`@L${i}@`, `1 HUSB @I2@\n1 CHIL @I3@\n1 CHIL @I4@`)
+		);
+		const repeated = Array.from({ length: 1000 }, (_, i) =>
+			fam(`@R${i}@`, `${couple}\n1 CHIL @I3@\n1 CHIL @I4@`)
+		);
+		const started = Date.now();
+		const report = detectDuplicateFamilies(parseGedcom(file(...lone, ...repeated)));
+		expect(Date.now() - started).toBeLessThan(5000);
+		// Every lone copy is a subset of the repeated full family; the repeated ones are one exact group.
+		expect(
+			report.possible.filter((g) => g.reason === POSSIBLE_DUPLICATE_REASONS.SUBSET_OF_FULL_FAMILY)
+		).toHaveLength(1000);
+		expect(report.exact).toHaveLength(1);
+		expect(report.exact[0]!.familyIds).toHaveLength(1000);
+	});
+});
+
 describe('citations of merged duplicates', () => {
 	const cited = (quality: number) =>
 		`${couple}\n1 SOUR @S1@\n2 PAGE 1\n2 QUAY ${quality}\n2 DATA\n3 DATE ABT 1900\n2 _X kept`;
