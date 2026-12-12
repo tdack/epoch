@@ -80,7 +80,7 @@ describe('buildRelationshipGraph', () => {
 		}));
 		const unions = Array.from({ length: 2000 }, (_, i) => ({
 			id: `u${i}`,
-			status: 'active',
+			status: 'active' as const,
 			partnerIds: [`p${i}`, `p${(i + 1) % 2000}`]
 		}));
 		const parentChild = unions.map((u, i) => ({

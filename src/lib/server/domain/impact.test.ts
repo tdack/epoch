@@ -12,7 +12,7 @@ describe('describeImpact', () => {
 			],
 			unions: [{ id: 'u1', partners: ['a', 'b'] }]
 		});
-		const ops: RowOp[] = [{ table: 'unions', id: 'u1', before: { id: 'u1' }, after: null }];
+		const ops: RowOp[] = [{ table: 'unions', id: 'u1', before: rows.unions[0]!, after: null }];
 		const impact = describeImpact('Delete partnership', rows, ops);
 		expect(impact.people.map((p) => p.id).sort()).toEqual(['a', 'b']);
 	});
@@ -23,10 +23,10 @@ describe('describeImpact', () => {
 			people: ids.map((id) => ({ id, givenName: id, surname: 'X' })),
 			unions: ids.map((id, i) => ({ id: `u${id}`, partners: [id, ids[(i + 1) % ids.length]!] }))
 		});
-		const ops: RowOp[] = ids.map((id) => ({
+		const ops: RowOp[] = rows.unions.map((u) => ({
 			table: 'unions' as const,
-			id: `u${id}`,
-			before: { id: `u${id}` },
+			id: u.id,
+			before: u,
 			after: null
 		}));
 		const started = Date.now();
