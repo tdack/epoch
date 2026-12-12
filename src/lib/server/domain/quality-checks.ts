@@ -29,6 +29,12 @@ import { personName } from './tree-ops';
 
 /** A group of namesakes is listed up to this many people; the finding still counts them all. */
 const MAX_DUPLICATE_SUBJECTS = 10;
+/**
+ * A name group's possible-duplicate pair scan looks at at most this many people. A name held by
+ * thousands of people is a data problem in itself, and comparing every pair would cost the whole
+ * read with nothing gained: the finding is one either way. The first ids in file order are kept.
+ */
+const MAX_PAIR_SCAN_GROUP = 200;
 const MIN_PARENT_AGE_YEARS = 12;
 const MAX_LIFESPAN_YEARS = 120;
 /** A father can die before a child is born; a year is well past any pregnancy, and a late record is still odd. */
@@ -309,10 +315,13 @@ export function checkQuality(rows: TreeRows): QualityFinding[] {
 	for (const p of rows.individuals) {
 		const key = `${(p.givenName ?? '').trim().toLowerCase()}|${(p.surname ?? '').trim().toLowerCase()}`;
 		if (key === '|' || !p.givenName?.trim() || !p.surname?.trim()) continue;
-		byName.set(key, [...(byName.get(key) ?? []), p.id]);
+		const list = byName.get(key) ?? [];
+		list.push(p.id);
+		byName.set(key, list);
 	}
-	for (const ids of byName.values()) {
-		if (ids.length < 2) continue;
+	for (const group of byName.values()) {
+		if (group.length < 2) continue;
+		const ids = group.slice(0, MAX_PAIR_SCAN_GROUP);
 		const matched = new Set<string>();
 		for (let i = 0; i < ids.length; i++) {
 			for (let j = i + 1; j < ids.length; j++) {
@@ -447,12 +456,14 @@ const MAX_NAMED_UNCONNECTED = 5;
  */
 export function checkConnections(rows: TreeRows): QualityFinding[] {
 	const root = new Map<string, string>(rows.individuals.map((p) => [p.id, p.id]));
+	// Iterative path halving: a deep chain of parents must not recurse off the stack.
 	const find = (id: string): string => {
-		const up = root.get(id)!;
-		if (up === id) return id;
-		const top = find(up);
-		root.set(id, top);
-		return top;
+		let node = id;
+		for (let up = root.get(node)!; up !== node; up = root.get(node)!) {
+			root.set(node, root.get(up)!);
+			node = up;
+		}
+		return node;
 	};
 	const join = (a: string, b: string) => {
 		if (root.has(a) && root.has(b)) root.set(find(a), find(b));
@@ -466,7 +477,12 @@ export function checkConnections(rows: TreeRows): QualityFinding[] {
 	}
 
 	const groups = new Map<string, IndividualRow[]>();
-	for (const p of rows.individuals) groups.set(find(p.id), [...(groups.get(find(p.id)) ?? []), p]);
+	for (const p of rows.individuals) {
+		const top = find(p.id);
+		const group = groups.get(top) ?? [];
+		group.push(p);
+		groups.set(top, group);
+	}
 	const sorted = [...groups.values()].sort((a, b) => b.length - a.length);
 	// One group, or nothing larger than a lone person, leaves nothing to be detached from.
 	if (sorted.length < 2 || sorted[0]!.length < 2) return [];

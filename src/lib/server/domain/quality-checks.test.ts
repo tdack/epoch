@@ -234,6 +234,23 @@ describe('possible duplicate people', () => {
 		});
 		expect(rulesOf(rows)).not.toContain('possible_duplicate_person');
 	});
+
+	it('stays fast when hundreds share a name, scanning only the bounded group', () => {
+		const people = Array.from({ length: 2000 }, (_, i) => ({
+			id: `p${i}`,
+			givenName: 'John',
+			surname: 'Smith',
+			birth: '1900'
+		}));
+		const started = Date.now();
+		const found = checkQuality(treeRows({ people })).filter(
+			(f) => f.rule === 'possible_duplicate_person'
+		);
+		expect(Date.now() - started).toBeLessThan(5000);
+		// Still one finding, and it still names only a bounded, sorted sample of the group.
+		expect(found).toHaveLength(1);
+		expect(found[0]!.subjects).toHaveLength(10);
+	});
 });
 
 describe('partnerships and cycles', () => {
@@ -405,6 +422,18 @@ describe('people not connected to the rest of the tree', () => {
 	it('finds nothing in a connected tree, or one where everyone stands alone', () => {
 		expect(checkConnections(treeRows(main))).toEqual([]);
 		expect(checkConnections(treeRows({ people: ['ann', 'bob'].map(g) }))).toEqual([]);
+	});
+
+	it('stays fast and recursive-safe for a long chain and many detached singles', () => {
+		const chain = Array.from({ length: 5000 }, (_, i) => `c${i}`);
+		const rows = treeRows({
+			people: chain.map(g),
+			links: chain.slice(1).map((childId, i) => ({ parentId: chain[i]!, childId }))
+		});
+		const started = Date.now();
+		// One connected group: nothing detached, and the union-find must not overflow the stack.
+		expect(checkConnections(rows)).toEqual([]);
+		expect(Date.now() - started).toBeLessThan(5000);
 	});
 });
 
