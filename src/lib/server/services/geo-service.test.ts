@@ -1,9 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { FakeRateLimit } from '../testing/fake-rate-limit';
+
+// The geocoder's rate-limit binding is read from the platform env; tests supply their own.
+const geoLimiter = new FakeRateLimit(1_000_000);
+vi.mock('../platform', () => ({ getPlatformBindings: () => ({ GEO_RATE_LIMIT: geoLimiter }) }));
+
 import { UnauthorizedError } from '../domain/errors';
 import { Logger } from '../logging/logger';
 import { addTestMember, createTestDatabase, createTestTree, createTestUser } from '../testing/d1';
 import type { TestDatabase } from '../testing/d1';
-import { GeoService } from './geo-service';
+import { GeoService, MAX_GEO_WAIT_MS, geoNextCallAt, resetGeoTurn } from './geo-service';
+import type { PlatformBindings } from '../platform';
 import { SettingsService } from './settings-service';
 
 let t: TestDatabase;
@@ -126,4 +133,73 @@ describe('GeoService.searchInTree', () => {
 			service.searchInTree(treeId, 'Ballarat', {}, stranger.context)
 		).rejects.toBeInstanceOf(UnauthorizedError);
 	});
+});
+
+describe('Photon courtesy throttle', () => {
+	const uncached = () =>
+		vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			return answer();
+		});
+
+	it('stops one user burst at the wait limit instead of pushing the shared queue past it', async () => {
+		resetGeoTurn();
+		// Twenty requests arrive together: more than the limit lets wait (eight seconds of turns
+		// against a five-second cap). The burst cannot push the queue past the cap; the rest are
+		// refused, promptly, with no wait of their own.
+		const started = Date.now();
+		const outcomes = await Promise.all(
+			Array.from({ length: 20 }, (_, i) =>
+				new GeoService(t.db, uncached() as unknown as typeof fetch, quiet)
+					.search(`burst ${i}`)
+					.then(
+						() => 'answered',
+						(e: { code?: string }) => e.code
+					)
+			)
+		);
+		expect(outcomes.length).toBe(20);
+		expect(outcomes).toContain('RATE_LIMITED');
+		expect(outcomes).toContain('answered');
+		// The queue's end is one turn past the last accepted call, which is why past the cap is refused.
+		expect(geoNextCallAt() - started).toBeLessThanOrEqual(MAX_GEO_WAIT_MS + 1_000);
+	}, 30_000);
+
+	it('advances the queue only for a call that proceeds, and never past the limit', async () => {
+		// A caller that would wait past the limit is refused and leaves the turn untouched.
+		resetGeoTurn(Date.now() + MAX_GEO_WAIT_MS + 500);
+		const end = geoNextCallAt();
+		const refused = new GeoService(t.db, uncached() as unknown as typeof fetch, quiet)
+			.search('refused town')
+			.then(
+				() => 'answered',
+				(e: { code?: string }) => e.code
+			);
+		expect(await refused).toBe('RATE_LIMITED');
+		expect(geoNextCallAt()).toBe(end);
+		resetGeoTurn();
+	}, 15_000);
+
+	it('holds each user to their own share, so one user over budget does not refuse another', async () => {
+		resetGeoTurn();
+		// Every key gets its own budget, so a third call for user A is refused and user B is not.
+		const limited = new FakeRateLimit(1_000_000);
+		const spend = vi.spyOn(limited, 'limit').mockImplementation(async ({ key }) => ({
+			success: key !== 'GEO_RATE_LIMIT|user-a' || ++userACalls <= 2
+		}));
+		let userACalls = 0;
+		vi.spyOn(await import('../platform'), 'getPlatformBindings').mockReturnValue({
+			GEO_RATE_LIMIT: limited
+		} as unknown as PlatformBindings);
+		const service = new GeoService(t.db, uncached() as unknown as typeof fetch, quiet);
+		// Two calls spend this user's budget; the third is refused before it reaches the queue.
+		expect(await service.search('mine one', {}, { userId: 'user-a' })).toHaveLength(1);
+		expect(await service.search('mine two', {}, { userId: 'user-a' })).toHaveLength(1);
+		await expect(service.search('mine three', {}, { userId: 'user-a' })).rejects.toMatchObject({
+			code: 'RATE_LIMITED',
+			status: 429
+		});
+		expect(await service.search('yours one', {}, { userId: 'user-b' })).toHaveLength(1);
+		expect(spend).toHaveBeenCalledWith({ key: 'GEO_RATE_LIMIT|user-b' });
+	}, 15_000);
 });

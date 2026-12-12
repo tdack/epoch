@@ -285,7 +285,9 @@ export class PlaceMatchService {
 		treeId: string,
 		placeId: string,
 		text: string,
-		context: AuthenticatedContext
+		context: AuthenticatedContext,
+		/** Whose Photon budget this search spends, when it should spend one at all. */
+		budgetUserId?: string
 	): Promise<MatchCandidateDto[]> {
 		requireRealUser(context);
 		await requireMemberAction(this.users, treeId, context.user.id, MATCH_ACTION);
@@ -297,7 +299,9 @@ export class PlaceMatchService {
 			latitude: round2(a.latitude),
 			longitude: round2(a.longitude)
 		}));
-		const found = await this.geo.search(text, centroidOf(anchors) ?? {});
+		const found = await this.geo.search(text, centroidOf(anchors) ?? {}, {
+			userId: budgetUserId
+		});
 		await this.repo.replaceCandidates(
 			treeId,
 			placeId,

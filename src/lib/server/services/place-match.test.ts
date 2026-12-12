@@ -430,11 +430,27 @@ describe('review and search again', () => {
 			'Ballarat Farm, Victoria',
 			actors.manager.context
 		);
-		expect(search).toHaveBeenCalledWith('Ballarat Farm, Victoria', expect.anything());
+		expect(search).toHaveBeenCalledWith('Ballarat Farm, Victoria', expect.anything(), {
+			userId: undefined
+		});
 		expect(found.map((c) => c.displayName)).toEqual(['Ballarat Farm, Victoria, Australia']);
 		// Empty is an answer too when the reviewer asked for it.
 		const none = await service(() => []).match.searchAgain(treeId, id, 'Nowhere at all', owner());
 		expect(none).toEqual([]);
+	});
+
+	it('spends the reviewer own budget when the route passes it through', async () => {
+		const { match, search } = service(() => [farm]);
+		await match.searchAgain(
+			treeId,
+			await idOf('Publicton'),
+			'Ballarat Farm',
+			owner(),
+			'reviewer-1'
+		);
+		expect(search).toHaveBeenCalledWith('Ballarat Farm', expect.anything(), {
+			userId: 'reviewer-1'
+		});
 	});
 
 	it('refuses text that may not be sent, an unknown place, and non-managers', async () => {

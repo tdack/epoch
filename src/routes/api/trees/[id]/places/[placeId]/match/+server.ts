@@ -17,6 +17,14 @@ export const POST = treeHandler(
 		params,
 		body: { text }
 	}): Promise<{ candidates: MatchCandidateDto[] }> => ({
-		candidates: await new PlaceMatchService(db).searchAgain(treeId, params.placeId, text, ctx)
+		candidates: await new PlaceMatchService(db).searchAgain(
+			treeId,
+			params.placeId,
+			text,
+			ctx,
+			// The reviewer's own search repeats, so it spends their budget: a manager re-searching
+			// one place in a loop must not starve the tree's other contributors of Photon.
+			ctx.user.id
+		)
 	})
 );
