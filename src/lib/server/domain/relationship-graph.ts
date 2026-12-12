@@ -98,6 +98,16 @@ export function buildRelationshipGraph(input: {
 			.push({ linkId: pc.id, parentId: pc.parentId, type: pc.type, unionId: pc.unionId });
 	}
 
+	// Unions a person takes part in, indexed once: scanning every union for every person (and again
+	// for every parent) is quadratic, and a page loads this graph.
+	const unionsByPartner = new Map<string, GraphUnionInput[]>();
+	for (const u of input.unions)
+		for (const partnerId of u.partnerIds) {
+			const list = unionsByPartner.get(partnerId) ?? [];
+			list.push(u);
+			unionsByPartner.set(partnerId, list);
+		}
+
 	const people: RelationshipGraphPerson[] = input.people.map((p) => {
 		const directParents = parentsByChild.get(p.id) ?? [];
 		const parentsByUnion: RelationshipGraphPerson['parentsByUnion'] = {};
@@ -108,16 +118,15 @@ export function buildRelationshipGraph(input: {
 		}
 
 		// Unions the person participates in as a partner.
-		const unionIds = input.unions.filter((u) => u.partnerIds.includes(p.id)).map((u) => u.id);
+		const unionIds = (unionsByPartner.get(p.id) ?? []).map((u) => u.id);
 
 		// Step parents: for each recorded parent, that parent's union partners
 		// (in other unions) who are not themselves recorded parents of p.
 		const recordedParentIds = new Set(directParents.map((pa) => pa.parentId));
 		const stepParents: RelationshipGraphPerson['stepParents'] = [];
 		for (const pa of directParents) {
-			const parent = personById.get(pa.parentId);
-			if (!parent) continue;
-			const parentUnions = input.unions.filter((u) => u.partnerIds.includes(pa.parentId));
+			if (!personById.has(pa.parentId)) continue;
+			const parentUnions = unionsByPartner.get(pa.parentId) ?? [];
 			for (const u of parentUnions) {
 				for (const partnerId of u.partnerIds) {
 					if (partnerId !== pa.parentId && !recordedParentIds.has(partnerId)) {

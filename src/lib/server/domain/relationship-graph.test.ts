@@ -69,6 +69,33 @@ describe('buildRelationshipGraph', () => {
 		expect(graph.people.find((p) => p.id === 'a')!.isDeceased).toBe(true);
 		expect(graph.people.find((p) => p.id === 'b')!.isDeceased).toBe(false);
 	});
+
+	it('stays fast for many people, unions and links', () => {
+		const people = Array.from({ length: 2000 }, (_, i) => ({
+			id: `p${i}`,
+			givenName: null,
+			surname: null,
+			sex: 'U' as const,
+			isDeceased: false
+		}));
+		const unions = Array.from({ length: 2000 }, (_, i) => ({
+			id: `u${i}`,
+			status: 'active',
+			partnerIds: [`p${i}`, `p${(i + 1) % 2000}`]
+		}));
+		const parentChild = unions.map((u, i) => ({
+			parentId: u.partnerIds[0]!,
+			childId: `p${(i + 2) % 2000}`,
+			type: 'biological' as const,
+			unionId: u.id
+		}));
+		const started = Date.now();
+		const graph = buildRelationshipGraph({ people, unions, parentChild });
+		expect(Date.now() - started).toBeLessThan(5000);
+		expect(graph.people).toHaveLength(2000);
+		// Each person is a partner of the union before theirs and after; index order is preserved.
+		expect(graph.people[0]!.unionIds).toEqual(['u0', 'u1999']);
+	});
 });
 
 describe('isEndedUnionStatus', () => {
