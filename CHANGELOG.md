@@ -9,14 +9,15 @@ it summarises themes rather than listing every commit. Decisions and their reaso
 
 ### Security
 
-- **Geocoding and JWKS throttles can no longer be held by one caller.** Place search is held to a
-  per-user budget (`GEO_RATE_LIMIT`), and the shared Photon courtesy queue refuses a caller whose
-  wait is past the request timeout instead of advancing an unbounded schedule, so a burst of
-  unique searches can no longer stall geocoding for everyone in the isolate. The Access JWKS
+- **Place search can no longer be held by one caller.** Place search is held to a per-user budget
+  (`GEO_RATE_LIMIT`), and the shared Photon courtesy queue refuses a caller whose wait is past the
+  request timeout instead of advancing an unbounded schedule, so a burst of unique searches can no
+  longer stall geocoding for everyone in the isolate. A saturated Photon queue now leaves a
+  place-match batch retryable instead of failing the whole run.
+- **A junk signing key can no longer make every request fetch the keys.** The Access JWKS
   forced-refetch throttle is now keyed by `kid` with an isolate-wide minimum gap between refetches,
   so junk-key requests can neither delay the adoption of a genuinely rotated signing key nor force
-  an outbound fetch on every request. A saturated Photon queue now leaves a place-match batch
-  retryable instead of failing the whole run.
+  an outbound fetch on every request.
 - **A handed-over install owner loses install admin on the next request, not up to a minute later.**
   The 60-second admission cache is gone: `resolveUser` now reads the install owner, pending
   invitations and the user row in one D1 batch on every signed-in request, and nothing about
@@ -30,6 +31,16 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   the `isPrivate` flag a record already carries instead of returning constant `false`, so masked
   graph placeholders keep `isPrivate: true` when summarised and the group sheet withholds their
   birth and death dates and places from restricted viewers.
+- **A large file or a large tree is no longer compared pair by pair.** Duplicate families in a
+  GEDCOM file, the privacy-leak and note-attachment checks in the data-quality report, a person's
+  unions in the relationship graph, a partnership's partners in the impact preview and an import's
+  family and link lines are each found by an index or a bound instead of a scan of everything they
+  were compared against. A name group's possible duplicates are compared over at most its first 200
+  people, and the unconnected-group check uses an iterative union-find, so a chain of thousands of
+  parents is walked without recursing off the stack.
+- **A storage figure no longer costs a full bucket listing per request.** The endpoint skips the
+  listing when the caller may see nothing from it, and each caller's answer is cached for a few
+  seconds under a key that holds their own id, so one member is never served another's figures.
 
 ## 2026-11-30 to 2026-12-06
 
