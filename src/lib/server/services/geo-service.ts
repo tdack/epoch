@@ -25,6 +25,7 @@ const MIN_CALL_GAP_MS = 500;
 /**
  * The most a search waits for its Photon turn. Past it the caller gets a 429 instead of a queued
  * request, so a slow queue fails fast rather than holding a request open.
+ * @internal Also read by the throttle tests.
  */
 export const MAX_GEO_WAIT_MS = REQUEST_TIMEOUT_MS;
 /** The languages Photon answers in; any other value is a 400 from it. */
@@ -32,10 +33,17 @@ const PHOTON_LANGUAGES = ['en', 'de', 'fr', 'it'];
 
 // Per isolate, so it is a courtesy and not a guarantee: another isolate has its own clock.
 let nextCallAt = 0;
-/** The queue's end, so a test can read how far a burst pushed it. Set back to zero to start afresh. */
+/**
+ * The queue's end, so a test can read how far a burst pushed it.
+ * @internal Tests only.
+ */
 export function geoNextCallAt(): number {
 	return nextCallAt;
 }
+/**
+ * Sets the queue's end back to zero, or to a given time, to start afresh.
+ * @internal Tests only.
+ */
 export function resetGeoTurn(until = 0): void {
 	nextCallAt = until;
 }

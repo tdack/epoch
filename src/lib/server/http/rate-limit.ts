@@ -25,9 +25,10 @@ export const RATE_LIMIT_PERIOD_SECONDS = 60;
 const warnedMissing = new Set<string>();
 
 /**
- * A limiter key names a binding and a principal, but a Workers Rate Limiting binding applies its
- * limit to every key it is given. So one user sharing a budget with others needs their own named
- * binding (ADR-066); a limiter passed a per-user key and expected to divide its budget is wrong.
+ * A limiter key names a binding and a principal, but a Workers Rate Limiting binding applies the
+ * same limit to every key it is given; it never divides one binding's budget among keys. So a user
+ * sharing a budget with others needs their own named binding (ADR-066), and the key is namespaced by
+ * that binding to keep the principals of separate bindings apart.
  */
 function budgetOwner(bindingName: string, key: string): string {
 	return `${bindingName}|${key}`;

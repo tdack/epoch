@@ -13,8 +13,10 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   per-user budget (`GEO_RATE_LIMIT`), and the shared Photon courtesy queue refuses a caller whose
   wait is past the request timeout instead of advancing an unbounded schedule, so a burst of
   unique searches can no longer stall geocoding for everyone in the isolate. The Access JWKS
-  forced-refetch throttle is now keyed by `kid`, so junk-key requests can no longer delay the
-  adoption of a genuinely rotated signing key.
+  forced-refetch throttle is now keyed by `kid` with an isolate-wide minimum gap between refetches,
+  so junk-key requests can neither delay the adoption of a genuinely rotated signing key nor force
+  an outbound fetch on every request. A saturated Photon queue now leaves a place-match batch
+  retryable instead of failing the whole run.
 - **Family group sheets no longer expose vitals of private placeholders.** `privacyOf` now reads
   the `isPrivate` flag a record already carries instead of returning constant `false`, so masked
   graph placeholders keep `isPrivate: true` when summarised and the group sheet withholds their
