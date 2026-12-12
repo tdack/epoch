@@ -18,10 +18,14 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   an outbound fetch on every request. A saturated Photon queue now leaves a place-match batch
   retryable instead of failing the whole run.
 - **A handed-over install owner loses install admin on the next request, not up to a minute later.**
-  `isInstallOwner` is no longer carried by the 60-second admission cache; it is re-read from
-  `install_meta` on every signed-in request. Ownership is handed over out-of-band (`tools/setup`
-  updates `install_meta.owner_email` from the operator's CLI), with no route on the Worker that could
-  clear a cache, so the previous owner could otherwise keep install-wide access for the TTL.
+  The 60-second admission cache is gone: `resolveUser` now reads the install owner, pending
+  invitations and the user row in one D1 batch on every signed-in request, and nothing about
+  admission is cached across requests. The previous owner loses install-wide admin on the next
+  request, a removed member or a non-member ex-owner is refused at once, and a rename or a
+  second-tree invitation shows immediately — all on one round trip, where keeping `isInstallOwner`
+  out of the cache had cost one on a hit and two on a miss. Ownership is handed over out-of-band
+  (`tools/setup` updates `install_meta.owner_email` from the operator's CLI), so no route on the
+  Worker could have cleared a cache.
 - **Family group sheets no longer expose vitals of private placeholders.** `privacyOf` now reads
   the `isPrivate` flag a record already carries instead of returning constant `false`, so masked
   graph placeholders keep `isPrivate: true` when summarised and the group sheet withholds their

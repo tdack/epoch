@@ -239,8 +239,8 @@ async function verifyRsaSignature(
 /**
  * Validate Cloudflare Access JWT assertion.
  *
- * `expiresAtMs` is the token's own expiry, so a caller that caches what it learns about the person
- * can cap the entry at the sign-in it came from.
+ * `expiresAtMs` is the token's own expiry, not the request's, so a caller can tell a fresh sign-in
+ * from a nearly expired one.
  */
 export async function validateAccessJwt(
 	token: string,

@@ -582,15 +582,15 @@ for about every thirty of them (five uses each) and a task for about every twelf
 
 These come from `src/lib/server/testing/query-budget.test.ts` on a local D1, counted by `src/lib/server/db/counting-d1.ts`.
 
-After the admission batch, the admission cache and the per-request tree-scope memo (ADR-085):
+After the admission batch and the per-request tree-scope memo (ADR-085):
 
 | Case | Round trips |
 |---|---|
-| Sign-in check, returning member, cold isolate | 2 |
-| Sign-in check, returning member, within 60 s on the same isolate | 1 |
+| Sign-in check, returning member (one batch, every request, nothing cached) | 1 |
 | Tree scope asked three times in one request (segment, membership, settings once each) | 3 |
 | The same without a request memo (jobs, workflows) | 6 |
 
 `query-budget.test.ts` now enforces these, so a change that adds a sequential read fails the gate.
-The one round trip that always reaches D1 is the `install_meta` owner read: `isInstallOwner` is never
-cached, so an ownership handover bites on the next request (ADR-085, audit X-95fcb3e9d8).
+Admission is one batch holding the install owner email, pending invitations and the user row; nothing
+about admission is cached across requests, so a handover, a removal, a rename or a second-tree
+invitation all bite on the next request (ADR-085).

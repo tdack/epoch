@@ -197,8 +197,6 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 				admission = await resolveUser(bindings.DB, validated, {
 					fallbackId: validated.id || crypto.randomUUID(),
 					fallbackOwnerEmail,
-					// So a cached admission never outlives the sign-in it was computed under.
-					tokenExpiresAtMs: validated.expiresAtMs,
 					...inviterNotice
 				});
 			} catch (err: unknown) {

@@ -1,5 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { resetAdmissionCache, resolveUser } from '../auth/resolve-user';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { resolveUser } from '../auth/resolve-user';
 import { countingD1, type D1Counts } from '../db/counting-d1';
 import { getDb } from '../db';
 import { RequestReads } from '../domain/request-reads';
@@ -25,9 +25,6 @@ let t: TestDatabase;
 beforeAll(async () => {
 	t = await createTestDatabase();
 });
-beforeEach(() => {
-	resetAdmissionCache();
-});
 
 /** Zero the counts so only the measured call is counted, not the setup that preceded it. */
 function resetCounts(counts: D1Counts): void {
@@ -44,7 +41,7 @@ async function viewerOfNewTree(label: string) {
 }
 
 describe('request round-trip budget', () => {
-	it('admits a returning member in one round trip, plus the never-cached owner read', async () => {
+	it('admits a returning member in one round trip', async () => {
 		const { db: countedDb, counts } = countingD1(t.d1);
 		const member = await createTestUser(t.db, 'admission');
 		await createTestTree(t.db, member);
@@ -58,17 +55,11 @@ describe('request round-trip budget', () => {
 		const options = { fallbackId: 'x', fallbackOwnerEmail: null };
 		// The first sign-in may write the name back; the budget is for the requests after it.
 		await resolveUser(countedDb, identity, options);
-		resetAdmissionCache();
 		resetCounts(counts);
 
 		expect((await resolveUser(countedDb, identity, options)).user).not.toBeNull();
-		// The admission batch and the `install_meta` owner read, which is never cached so a handover
-		// bites at once (ADR-085 amended for X-95fcb3e9d8).
-		expect(counts.roundTrips).toBe(2);
-
-		resetCounts(counts);
-		await resolveUser(countedDb, identity, options);
-		// A cache hit still costs the one owner read and nothing more.
+		// The owner email, pending invitations and the user row batched into one round trip, every
+		// request, nothing cached (ADR-085).
 		expect(counts.roundTrips).toBe(1);
 	});
 

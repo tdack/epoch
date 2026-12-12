@@ -202,7 +202,7 @@ describe('Cloudflare Access JWT & Authorization', () => {
 		expect(user.accessSub).toBe('user-456');
 		expect(user.email).toBe('alex@example.com');
 		expect(user.name).toBe('Alex Smith');
-		// The caller caps its admission cache at this, so it must be the token's own expiry.
+		// It must be the token's own expiry, not the request's.
 		expect(user.expiresAtMs).toBe(exp * 1000);
 	});
 
