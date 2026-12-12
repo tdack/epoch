@@ -90,14 +90,20 @@ export function describeImpact(headline: string, rows: TreeRows, ops: RowOp[]): 
 	for (const op of ops)
 		if (op.table === 'individuals' && op.after) names.set(op.id, personName(op.after));
 
-	// Partners as they are before the change plus those it adds, so a deleted partnership still names them.
+	// Partners as they are before the change plus those it adds, so a deleted partnership still names
+	// them. Indexed by union once: a preview over a whole tree must not scan every partnership per lookup.
 	const partnerIds = new Map<string, string[]>();
-	for (const p of rows.unionPartners)
-		partnerIds.set(p.unionId, [...(partnerIds.get(p.unionId) ?? []), p.personId]);
+	for (const p of rows.unionPartners) {
+		const list = partnerIds.get(p.unionId) ?? [];
+		list.push(p.personId);
+		partnerIds.set(p.unionId, list);
+	}
 	for (const op of ops) {
 		if (op.table === 'union_partners' && op.before === null) {
 			const row = op.after!;
-			partnerIds.set(row.unionId, [...(partnerIds.get(row.unionId) ?? []), row.personId]);
+			const list = partnerIds.get(row.unionId) ?? [];
+			list.push(row.personId);
+			partnerIds.set(row.unionId, list);
 		}
 	}
 	const partnersOf = (unionId: string) => partnerIds.get(unionId) ?? [];
