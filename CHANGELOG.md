@@ -5,6 +5,15 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-12-07 to 2026-12-13
+
+### Security
+
+- **Family group sheets no longer expose vitals of private placeholders.** `privacyOf` now reads
+  the `isPrivate` flag a record already carries instead of returning constant `false`, so masked
+  graph placeholders keep `isPrivate: true` when summarised and the group sheet withholds their
+  birth and death dates and places from restricted viewers.
+
 ## 2026-11-30 to 2026-12-06
 
 ### Security

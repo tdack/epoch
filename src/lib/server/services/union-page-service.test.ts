@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import duplicateFamilies from '../../../../test/data/The Simpsons duplicate families.ged?raw';
 import simpsons from '../../../../test/data/The Simpsons.ged?raw';
+import { individuals, trees } from '../db/schema';
 import { importGedcomToDb } from '../testing/gedcom';
 import { NotFoundError, UnauthorizedError } from '../domain/errors';
 import { graphFromRows } from '../domain/relationship-graph';
@@ -246,5 +248,94 @@ describe('the family group sheet', () => {
 		expect(sheet.partnersOfChildren[cat.id]).toEqual([]);
 		expect(sheet.vitals[dan.id]).toBeUndefined();
 		expect(JSON.stringify(sheet)).not.toContain('Dan');
+	});
+
+	it.each([false, true])(
+		"withholds a private partner's vitals from the sheet (placeholders %s), as the page does",
+		async (hasPlaceholders) => {
+			const { treeId, unionId, ben } = await family();
+			await t.db.update(individuals).set({ privacy: 'private' }).where(eq(individuals.id, ben.id));
+			await t.db
+				.update(trees)
+				.set({ shouldShowPrivateStructure: hasPlaceholders })
+				.where(eq(trees.id, treeId));
+			const viewer = await createTestUser(t.db, 'sheet-viewer');
+			await addTestMember(t.db, treeId, viewer, 'viewer');
+			if (!hasPlaceholders) {
+				// Omitted, the partnership has a private partner and answers as missing.
+				await expect(
+					service().getGroupSheet(treeId, unionId, viewer.context)
+				).rejects.toBeInstanceOf(NotFoundError);
+				return;
+			}
+			const sheet = await service().getGroupSheet(treeId, unionId, viewer.context);
+			// Placeholders: the partner stands as "Private" and carries none of Ben's facts.
+			const secret = ['Ben', '1799', '1840', 'York'].filter((s) =>
+				JSON.stringify(sheet).includes(s)
+			);
+			expect(secret).toEqual([]);
+			const privatePartners = sheet.page.partners.filter((p) => p.isPrivate);
+			expect(privatePartners.map((p) => p.displayName)).toEqual(['Private']);
+			for (const p of privatePartners) expect(sheet.vitals[p.id]).toBeUndefined();
+		}
+	);
+
+	it('withholds a living child placeholder vitals from a viewer, and shows them to a manager', async () => {
+		const { treeId, unionId, ann } = await family();
+		await t.db.update(trees).set({ shouldShowPrivateStructure: true }).where(eq(trees.id, treeId));
+		const people = new PersonService(t.db);
+		const relationships = new RelationshipService(t.db);
+		const kid = (
+			await people.create(
+				treeId,
+				{ givenName: 'Ivy', birthDate: '1995', birthPlace: 'Scarborough' },
+				actor.context
+			)
+		).individual;
+		await relationships.execute(
+			treeId,
+			{
+				kind: 'add_child',
+				parent: { id: ann.id, givenName: ann.givenName, surname: null },
+				child: { id: kid.id, givenName: kid.givenName, surname: null },
+				type: 'biological',
+				unionLabel: null,
+				unionId
+			},
+			actor.context
+		);
+
+		const viewer = await createTestUser(t.db, 'sheet-child-viewer');
+		await addTestMember(t.db, treeId, viewer, 'viewer');
+		const viewerSheet = await service().getGroupSheet(treeId, unionId, viewer.context);
+		expect(
+			['Ivy', '1995', 'Scarborough'].filter((s) => JSON.stringify(viewerSheet).includes(s))
+		).toEqual([]);
+		const childDto = viewerSheet.page.children.find((c) => c.person.id === kid.id)?.person;
+		expect(childDto).toMatchObject({ displayName: 'Private', isPrivate: true });
+		expect(viewerSheet.vitals[kid.id]).toBeUndefined();
+
+		const manager = await createTestUser(t.db, 'sheet-child-manager');
+		await addTestMember(t.db, treeId, manager, 'manager');
+		const managerSheet = await service().getGroupSheet(treeId, unionId, manager.context);
+		expect(managerSheet.page.children.find((c) => c.person.id === kid.id)?.person.isPrivate).toBe(
+			false
+		);
+		expect(managerSheet.vitals[kid.id]).toEqual([
+			{ type: 'BIRT', label: 'Birth', dateText: '1995', place: 'Scarborough' }
+		]);
+	});
+
+	it('still shows a private partner to a manager', async () => {
+		const { treeId, unionId, ben } = await family();
+		await t.db.update(individuals).set({ privacy: 'private' }).where(eq(individuals.id, ben.id));
+		const manager = await createTestUser(t.db, 'sheet-manager');
+		await addTestMember(t.db, treeId, manager, 'manager');
+		const sheet = await service().getGroupSheet(treeId, unionId, manager.context);
+		expect(sheet.page.partners.find((p) => p.id === ben.id)?.isPrivate).toBe(false);
+		expect(sheet.vitals[ben.id]!.map((v) => [v.type, v.place])).toEqual([
+			['BIRT', null],
+			['DEAT', 'York']
+		]);
 	});
 });
