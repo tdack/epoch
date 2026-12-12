@@ -1,17 +1,22 @@
 /**
- * Privacy placeholder carried by every record DTO. Phase 4 owns the policy (living people,
- * per-record restrictions, relationship privacy); until it lands, nothing is private, and this is
- * the one place that says so. DTOs spread {@link privacyOf} instead of writing `isPrivate: false`,
- * so the day the policy exists it changes here and every DTO already carries the answer.
+ * Privacy placeholder carried by every record DTO. The policy (living people, per-record
+ * restrictions, relationship privacy) lives in `server/domain/living-state.ts` and
+ * `server/domain/privacy-mask.ts`; DTOs spread {@link privacyOf} to carry the flag their source set,
+ * so the record is masked once, where its rows are read, rather than again in every DTO.
  */
 
 export interface PrivacyFlag {
-	/** True when the viewer may not see the record's details. Always false until Phase 4. */
+	/** True when the viewer may not see the record's details. */
 	isPrivate: boolean;
 }
 
-export function privacyOf(_record?: unknown): PrivacyFlag {
-	return { isPrivate: false };
+/**
+ * The flag a record already carries, defaulting to visible when its type has none. A record the
+ * mask left as a graph placeholder opts in by setting `isPrivate: true`; spreading this over a
+ * type that lacks the field must not invent `false` where the caller spread a true flag first.
+ */
+export function privacyOf(record?: unknown): PrivacyFlag {
+	return { isPrivate: (record as Partial<PrivacyFlag> | undefined)?.isPrivate === true };
 }
 
 /** What an owner or manager can set on a person (ADR-015); `auto` follows the derived living state. */
