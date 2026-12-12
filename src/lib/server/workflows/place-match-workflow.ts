@@ -1,7 +1,7 @@
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { getDb } from '../db';
 import { assertSchemaCurrent } from '../db/schema-status';
-import { DomainError } from '../domain/errors';
+import { DomainError, RateLimitedError } from '../domain/errors';
 import { Logger } from '../logging/logger';
 import { MATCH_PLACES_PER_STEP } from '../../shared/place-match';
 import { PlaceMatchService, type MatchSelection } from '../services/place-match-service';
@@ -18,11 +18,16 @@ export interface PlaceMatchResult {
 	matched: number;
 }
 
-/** A refusal (role, switched off) fails the instance at once; anything else may be retried. */
+/**
+ * A refusal (role, switched off) fails the instance at once; anything else may be retried. A rate
+ * limit is not a refusal: a saturated Photon queue holds the batch until a later attempt, so it must
+ * stay retryable rather than fail the whole run.
+ */
 async function refusalsEndTheRun<T>(work: () => Promise<T>): Promise<T> {
 	try {
 		return await work();
 	} catch (err) {
+		if (err instanceof RateLimitedError) throw err;
 		if (err instanceof DomainError) throw new NonRetryableError(err.message);
 		throw err;
 	}

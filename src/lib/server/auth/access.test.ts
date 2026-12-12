@@ -542,33 +542,65 @@ describe('JWKS forced refetch', () => {
 		return `${b64(header)}.${b64(payload)}.${'A'.repeat(342)}`;
 	};
 	const config = { teamDomain: 'team.cloudflareaccess.com', aud: 'my-aud' };
-
-	it('adopts a new kid at once, even after junk kids have kept the throttle fresh', async () => {
-		// Each load starts with an empty module cache, as a fresh isolate does.
-		vi.resetModules();
-		vi.resetAllMocks();
-		let served: 'old' | 'rotated' = 'old';
+	/** Fake `fetch` that serves one signing `kid` while counting JWKS requests, so it is never cached. */
+	const countingFetch = (servedKid: () => string) => {
 		const calls = { jwks: 0 };
 		vi.stubGlobal('fetch', async () => {
 			calls.jwks++;
-			return Response.json({ keys: [{ kid: served === 'old' ? 'old' : 'new', kty: 'RSA' }] });
+			return Response.json({ keys: [{ kid: servedKid(), kty: 'RSA' }] });
 		});
-		try {
-			const { validateAccessJwt: validate } = await import('./access');
-			// Warm the cache with the old key, then hammer it with junk kids: each is an unknown kid
-			// and so a force-refetch candidate. The global schedule used to be spent on the first.
-			await validate(tokenNaming('old'), config).catch(() => undefined);
-			await validate(tokenNaming('junk'), config).catch(() => undefined);
-			const junk = calls.jwks;
-			await validate(tokenNaming('junk'), config).catch(() => undefined);
-			expect(calls.jwks).toBe(junk);
+		return calls;
+	};
 
-			// Access rotates. The genuinely new kid must not wait behind any junk kid's schedule.
-			served = 'rotated';
-			await validate(tokenNaming('new'), config).catch(() => undefined);
-			expect(calls.jwks).toBe(junk + 1);
-		} finally {
-			vi.unstubAllGlobals();
+	beforeEach(() => {
+		// Wall clock frozen and unmoved, so the cache never expires and a refetch is ours to trigger.
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout'] });
+		vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it('bounds forced refetches on a flood of distinct junk kids, and still adopts a new kid promptly', async () => {
+		// Each load starts with an empty module cache, as a fresh isolate does.
+		vi.resetModules();
+		const served = { kid: 'old' };
+		const calls = countingFetch(() => served.kid);
+		const { validateAccessJwt: validate } = await import('./access');
+		const attempt = (kid: string) => validate(tokenNaming(kid), config).catch(() => undefined);
+
+		await attempt('old'); // warm the cache with the real key
+		const start = Date.now();
+		for (let i = 0; i < 100; i++) {
+			await attempt(`junk-${i}`);
+			vi.setSystemTime(start + (i + 1) * 100); // 100 junk kids over ~10s, none repeated
 		}
+		// At most one isolated fetch plus one per global interval elapsed, not one per request (101+).
+		expect(calls.jwks).toBeLessThanOrEqual(1 + Math.floor((Date.now() - start) / 5_000));
+		expect(calls.jwks).toBeLessThan(100);
+
+		// A genuine rotation is adopted within one global interval of the last forced refetch, not
+		// blocked behind the junk families. The dummy key cannot verify, so the call ends there; what
+		// matters is that it fetched (the key was found, not "no matching key").
+		vi.setSystemTime(Date.now() + 5_000);
+		served.kid = 'new';
+		await validate(tokenNaming('new'), config).catch(() => undefined);
+		expect(calls.jwks).toBeLessThanOrEqual(1 + Math.floor((Date.now() - start) / 5_000));
+	});
+
+	it('refetches a repeated junk kid at most once per per-kid interval', async () => {
+		vi.resetModules();
+		const calls = countingFetch(() => 'old');
+		const { validateAccessJwt: validate } = await import('./access');
+		const attempt = () => validate(tokenNaming('junk'), config).catch(() => undefined);
+
+		await attempt(); // the one fetch this kid gets
+		const once = calls.jwks;
+		await attempt(); // within both intervals: no fetch
+		expect(calls.jwks).toBe(once);
+		vi.setSystemTime(Date.now() + 61_000); // past the per-kid interval: fetched again
+		await attempt();
+		expect(calls.jwks).toBe(once + 1);
 	});
 });

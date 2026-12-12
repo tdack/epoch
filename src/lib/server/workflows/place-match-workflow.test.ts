@@ -1,6 +1,6 @@
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { UnauthorizedError } from '../domain/errors';
+import { RateLimitedError, UnauthorizedError } from '../domain/errors';
 import { MATCH_PLACES_PER_STEP } from '../../shared/place-match';
 import { createTestDatabase, type TestDatabase } from '../testing/d1';
 import { PlaceMatchService, type MatchSelection } from '../services/place-match-service';
@@ -126,6 +126,20 @@ describe('PlaceMatchWorkflow', () => {
 		const finish = vi.spyOn(PlaceMatchService.prototype, 'finish').mockResolvedValue();
 		const { step } = recordingStep();
 		await expect(run(step)).rejects.toThrow('D1 down');
+		expect(finish).toHaveBeenCalledWith('tree-1', 'failed');
+	});
+
+	it('keeps a rate-limited batch retryable instead of failing the run', async () => {
+		// A saturated Photon queue throws RateLimitedError out of matchPlaces. It must reach the
+		// runtime as retryable, so the step backs off and tries again, not as a NonRetryableError
+		// that would end a valid run mid-way.
+		vi.spyOn(PlaceMatchService.prototype, 'selectForRun').mockResolvedValue(selection(3));
+		vi.spyOn(PlaceMatchService.prototype, 'matchPlaces').mockRejectedValue(
+			new RateLimitedError('Too many place searches; try again in a moment', 1)
+		);
+		const finish = vi.spyOn(PlaceMatchService.prototype, 'finish').mockResolvedValue();
+		const { step } = recordingStep();
+		await expect(run(step)).rejects.toMatchObject({ name: 'RateLimitedError' });
 		expect(finish).toHaveBeenCalledWith('tree-1', 'failed');
 	});
 

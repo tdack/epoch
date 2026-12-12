@@ -70,10 +70,18 @@ const JWKS_REQUEST_TIMEOUT_MS = 3_000;
  * An unknown `kid` usually means Access rotated to a key we have not seen, so it is refetched. The
  * throttle that bounds this is keyed by `kid`, not by request time: a token shaped like Access's
  * (say, one with a random signature) can reach this code without being valid, so a naive schedule
- * would let an attacker keep the throttle fresh and delay the adoption of a genuinely new key. A
- * junk `kid` only delays repeats of itself; the real new `kid` has its own, immediate refetch.
+ * would let an attacker keep the throttle fresh and delay the adoption of a genuinely new key.
  */
 const JWKS_MIN_FORCE_INTERVAL_MS = 60_000;
+
+/**
+ * The isolate-wide minimum gap between any two forced refetches, regardless of `kid`. The per-`kid`
+ * throttle alone leaves the fetch count unbounded: an attacker sending a fresh junk `kid` on every
+ * request never repeats one, so nothing is throttled. This caps refetches at one per interval, so a
+ * flood of distinct junk `kid`s costs about one fetch each interval, not one per request. A genuinely
+ * new `kid` is still adopted within this interval: one junk fetch ahead of it, not the 60s window.
+ */
+const JWKS_MIN_REFETCH_GAP_MS = 5_000;
 
 /** The most `kid`s with a recorded refetch: enough for a rotation with room, bounded so junk cannot grow it. */
 const JWKS_FORCED_KID_LIMIT = 32;
@@ -81,13 +89,17 @@ const JWKS_FORCED_KID_LIMIT = 32;
 let jwksCache: JwksCache | null = null;
 /** When each `kid` we have no key for was last refetched, oldest first, so the map cannot be grown without bound. */
 const lastForcedFetchAt = new Map<string, number>();
+/** When any `kid` was last refetched, isolate-wide: the bound the per-`kid` throttle cannot give. */
+let lastRefetchAt = 0;
 
 function shouldForceFetch(kid: string, now: number): boolean {
+	if (now - lastRefetchAt < JWKS_MIN_REFETCH_GAP_MS) return false;
 	const last = lastForcedFetchAt.get(kid);
 	return last === undefined || now - last >= JWKS_MIN_FORCE_INTERVAL_MS;
 }
 
 function recordForcedFetch(kid: string, now: number): void {
+	lastRefetchAt = now;
 	lastForcedFetchAt.delete(kid);
 	lastForcedFetchAt.set(kid, now);
 	if (lastForcedFetchAt.size > JWKS_FORCED_KID_LIMIT) {
@@ -174,12 +186,13 @@ async function fetchJwks(certsUrl: string): Promise<JWK[]> {
 }
 
 /**
- * Refetch once for an unknown `kid`, in case Access rotated keys. Capped at one attempt per `kid`
- * per `JWKS_MIN_FORCE_INTERVAL_MS`, so a flood of tokens naming one bogus `kid` cannot turn every
- * verification into a fetch, while a different, genuinely new `kid` is fetched at once. A failed
- * refetch returns the cached keys, which the caller has just searched, so it ends in "no matching
- * key" instead of a fetch error. Past `JWKS_CACHE_TTL_MS` the cache is never served: the regular
- * fetch fails closed, so a revoked key is not trusted for longer than the TTL.
+ * Refetch once for an unknown `kid`, in case Access rotated keys. Bounded two ways: at most one
+ * attempt per `kid` per `JWKS_MIN_FORCE_INTERVAL_MS`, and at most one attempt per isolate per
+ * `JWKS_MIN_REFETCH_GAP_MS`, so neither a flood on one bogus `kid` nor a flood of distinct bogus
+ * `kid`s can turn every verification into a fetch; a different, genuinely new `kid` is still fetched
+ * within one gap. A failed refetch returns the cached keys, which the caller has just searched, so it
+ * ends in "no matching key" instead of a fetch error. Past `JWKS_CACHE_TTL_MS` the cache is never
+ * served: the regular fetch fails closed, so a revoked key is not trusted for longer than the TTL.
  */
 async function fetchJwksForUnknownKid(certsUrl: string, kid: string): Promise<JWK[]> {
 	const now = Date.now();
