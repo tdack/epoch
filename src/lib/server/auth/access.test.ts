@@ -524,3 +524,51 @@ describe('access audience fails closed', () => {
 		).rejects.toThrow('audience');
 	});
 });
+
+describe('JWKS forced refetch', () => {
+	// A token that parses and passes exp/iss/aud but can never verify: an all-zero signature of
+	// the right length. Unknown-kid handling runs before verification, which is the point.
+	const tokenNaming = (kid: string) => {
+		const header = { alg: 'RS256', kid, typ: 'JWT' };
+		const payload = {
+			sub: 's',
+			email: 'e@example.com',
+			iss: 'https://team.cloudflareaccess.com',
+			aud: 'my-aud',
+			exp: Math.floor(Date.now() / 1000) + 3600
+		};
+		const b64 = (obj: unknown) =>
+			btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+		return `${b64(header)}.${b64(payload)}.${'A'.repeat(342)}`;
+	};
+	const config = { teamDomain: 'team.cloudflareaccess.com', aud: 'my-aud' };
+
+	it('adopts a new kid at once, even after junk kids have kept the throttle fresh', async () => {
+		// Each load starts with an empty module cache, as a fresh isolate does.
+		vi.resetModules();
+		vi.resetAllMocks();
+		let served: 'old' | 'rotated' = 'old';
+		const calls = { jwks: 0 };
+		vi.stubGlobal('fetch', async () => {
+			calls.jwks++;
+			return Response.json({ keys: [{ kid: served === 'old' ? 'old' : 'new', kty: 'RSA' }] });
+		});
+		try {
+			const { validateAccessJwt: validate } = await import('./access');
+			// Warm the cache with the old key, then hammer it with junk kids: each is an unknown kid
+			// and so a force-refetch candidate. The global schedule used to be spent on the first.
+			await validate(tokenNaming('old'), config).catch(() => undefined);
+			await validate(tokenNaming('junk'), config).catch(() => undefined);
+			const junk = calls.jwks;
+			await validate(tokenNaming('junk'), config).catch(() => undefined);
+			expect(calls.jwks).toBe(junk);
+
+			// Access rotates. The genuinely new kid must not wait behind any junk kid's schedule.
+			served = 'rotated';
+			await validate(tokenNaming('new'), config).catch(() => undefined);
+			expect(calls.jwks).toBe(junk + 1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});

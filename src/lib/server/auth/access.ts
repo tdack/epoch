@@ -67,15 +67,34 @@ const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 /** A certs request must never hang a request thread; there is deliberately no retry. */
 const JWKS_REQUEST_TIMEOUT_MS = 3_000;
 /**
- * An unknown `kid` usually means Access rotated to a key we have not seen. We refetch once, but at
- * most once per this interval: otherwise a flood of tokens naming a bogus `kid` would turn every
- * verification into a request to the certs endpoint.
+ * An unknown `kid` usually means Access rotated to a key we have not seen, so it is refetched. The
+ * throttle that bounds this is keyed by `kid`, not by request time: a token shaped like Access's
+ * (say, one with a random signature) can reach this code without being valid, so a naive schedule
+ * would let an attacker keep the throttle fresh and delay the adoption of a genuinely new key. A
+ * junk `kid` only delays repeats of itself; the real new `kid` has its own, immediate refetch.
  */
 const JWKS_MIN_FORCE_INTERVAL_MS = 60_000;
 
+/** The most `kid`s with a recorded refetch: enough for a rotation with room, bounded so junk cannot grow it. */
+const JWKS_FORCED_KID_LIMIT = 32;
+
 let jwksCache: JwksCache | null = null;
-/** When the cached keys were last force-refetched for an unknown `kid`. */
-let lastForcedFetchAt = 0;
+/** When each `kid` we have no key for was last refetched, oldest first, so the map cannot be grown without bound. */
+const lastForcedFetchAt = new Map<string, number>();
+
+function shouldForceFetch(kid: string, now: number): boolean {
+	const last = lastForcedFetchAt.get(kid);
+	return last === undefined || now - last >= JWKS_MIN_FORCE_INTERVAL_MS;
+}
+
+function recordForcedFetch(kid: string, now: number): void {
+	lastForcedFetchAt.delete(kid);
+	lastForcedFetchAt.set(kid, now);
+	if (lastForcedFetchAt.size > JWKS_FORCED_KID_LIMIT) {
+		const oldest = lastForcedFetchAt.keys().next().value;
+		if (oldest !== undefined) lastForcedFetchAt.delete(oldest);
+	}
+}
 
 function base64UrlDecode(str: string): Uint8Array<ArrayBuffer> {
 	if (typeof Buffer !== 'undefined') {
@@ -155,21 +174,22 @@ async function fetchJwks(certsUrl: string): Promise<JWK[]> {
 }
 
 /**
- * Refetch once for an unknown `kid`, in case Access rotated keys. Capped at one attempt per
- * `JWKS_MIN_FORCE_INTERVAL_MS`. A failed refetch returns the cached keys, which the caller has just
- * searched, so it ends in "no matching key" instead of a fetch error. Past `JWKS_CACHE_TTL_MS` the
- * cache is never served: the regular fetch fails closed, so a revoked key is not trusted for longer
- * than the TTL.
+ * Refetch once for an unknown `kid`, in case Access rotated keys. Capped at one attempt per `kid`
+ * per `JWKS_MIN_FORCE_INTERVAL_MS`, so a flood of tokens naming one bogus `kid` cannot turn every
+ * verification into a fetch, while a different, genuinely new `kid` is fetched at once. A failed
+ * refetch returns the cached keys, which the caller has just searched, so it ends in "no matching
+ * key" instead of a fetch error. Past `JWKS_CACHE_TTL_MS` the cache is never served: the regular
+ * fetch fails closed, so a revoked key is not trusted for longer than the TTL.
  */
-async function fetchJwksForUnknownKid(certsUrl: string): Promise<JWK[]> {
+async function fetchJwksForUnknownKid(certsUrl: string, kid: string): Promise<JWK[]> {
 	const now = Date.now();
 	const cached = jwksCache && jwksCache.domain === certsUrl ? jwksCache : null;
 
-	if (now - lastForcedFetchAt < JWKS_MIN_FORCE_INTERVAL_MS) {
+	if (!shouldForceFetch(kid, now)) {
 		return cached ? cached.keys : requestJwks(certsUrl);
 	}
 
-	lastForcedFetchAt = now;
+	recordForcedFetch(kid, now);
 	try {
 		return await requestJwks(certsUrl);
 	} catch (err) {
@@ -292,7 +312,9 @@ export async function validateAccessJwt(
 	let matchingKey = keys.find((k) => k.kid === header.kid);
 	if (!matchingKey) {
 		// An unknown kid may be a key rotation we have not seen yet; refetch once before giving up.
-		matchingKey = (await fetchJwksForUnknownKid(certsUrl)).find((k) => k.kid === header.kid);
+		matchingKey = (await fetchJwksForUnknownKid(certsUrl, String(header.kid))).find(
+			(k) => k.kid === header.kid
+		);
 	}
 	if (!matchingKey) {
 		throw new UnauthenticatedError(`No matching key found for kid: ${header.kid}`);
