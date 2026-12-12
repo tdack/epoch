@@ -82,7 +82,7 @@ function analyse(parsed: ParsedGedcomData): Analysis {
 	for (const fam of parsed.families) {
 		const partners = partnersOf(fam);
 		if (partners.length < 2) continue;
-		for (const id of partners) {
+		for (const id of new Set(partners)) {
 			const list = fullFamiliesByPartner.get(id) ?? [];
 			list.push(fam);
 			fullFamiliesByPartner.set(id, list);

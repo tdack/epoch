@@ -32,7 +32,8 @@ const MAX_DUPLICATE_SUBJECTS = 10;
 /**
  * A name group's possible-duplicate pair scan looks at at most this many people. A name held by
  * thousands of people is a data problem in itself, and comparing every pair would cost the whole
- * read with nothing gained: the finding is one either way. The first ids in file order are kept.
+ * read with nothing gained: the finding is one either way. The first ids in file order are kept;
+ * a group larger than this is scanned only over its first 200 members.
  */
 const MAX_PAIR_SCAN_GROUP = 200;
 const MIN_PARENT_AGE_YEARS = 12;

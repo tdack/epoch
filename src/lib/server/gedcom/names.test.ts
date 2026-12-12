@@ -295,4 +295,23 @@ describe('when a name came into use, and from which partnership', () => {
 		)!;
 		expect(row.unionId).not.toBeNull();
 	});
+
+	it('resolves an XREF that one family holds as its own id and another as an alias to the first family', async () => {
+		// Two families both answer to @F1@: the second was merged in under the first's XREF. The name's
+		// note must resolve to the family whose id it is, as a first-wins lookup did.
+		const { data } = await importAndExport(namesFixture);
+		data.families.push({ ...data.families[0], id: 'fam-2', aliases: ['@F1@'] });
+		for (const person of data.individuals) {
+			for (const name of person.names ?? []) {
+				if (name.type === 'married') name.unionXref = '@F1@';
+			}
+		}
+		const text = buildGedcom551String(data);
+		const treeId = crypto.randomUUID();
+		await importGedcomToDb(t.d1, treeId, text, 'Collision');
+		const row = (await t.db.select().from(personNames).all()).find(
+			(n) => n.personId === `${treeId}:@I1@` && n.type === 'married'
+		)!;
+		expect(row.unionId).toBe(`${treeId}:@F1@`);
+	});
 });

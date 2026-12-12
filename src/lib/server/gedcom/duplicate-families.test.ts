@@ -128,6 +128,21 @@ describe('what counts as exact', () => {
 		expect(report.possible[0].reason).toBe(POSSIBLE_DUPLICATE_REASONS.DIFFERENT_CHILD_RECORDS);
 	});
 
+	it('lists a family once when one person is recorded as both partners', () => {
+		// A malformed record names the same person HUSB and WIFE; the one-partner copy must not see it
+		// twice through the full-family lookup.
+		const report = detectDuplicateFamilies(
+			parseGedcom(
+				file(
+					fam('@F1@', '1 HUSB @I1@\n1 WIFE @I1@\n1 CHIL @I3@'),
+					fam('@F2@', '1 HUSB @I1@\n1 CHIL @I3@')
+				)
+			)
+		);
+		expect(report.possible).toHaveLength(1);
+		expect(report.possible[0]!.familyIds).toEqual(['@F2@', '@F1@']);
+	});
+
 	it('never merges one-partner families on their own', () => {
 		const parsed = parseGedcom(
 			file(fam('@F1@', '1 HUSB @I1@\n1 CHIL @I3@'), fam('@F2@', '1 HUSB @I1@\n1 CHIL @I4@'))

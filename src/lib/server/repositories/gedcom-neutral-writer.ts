@@ -133,8 +133,8 @@ export async function importNeutralModel(
 	// Every family the file has, by its own XREF and by any it was merged under, looked up once.
 	const familyByXref = new Map<string, ParsedFamily>();
 	for (const f of parsed.families) {
-		familyByXref.set(f.id, f);
-		for (const alias of f.aliases ?? []) familyByXref.set(alias, f);
+		if (!familyByXref.has(f.id)) familyByXref.set(f.id, f);
+		for (const alias of f.aliases ?? []) if (!familyByXref.has(alias)) familyByXref.set(alias, f);
 	}
 	for (const ind of parsed.individuals) {
 		const personId = scoped(ind.id);
