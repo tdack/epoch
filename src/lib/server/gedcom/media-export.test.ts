@@ -165,13 +165,44 @@ describe('unresolved files in an export', () => {
 		expect(lines(buildGedcom551String(data))).toContain('1 FILE my photo.jpg');
 	});
 
-	it('percent-decodes a relative reference for 5.5.1 only, and leaves URIs alone in both', async () => {
-		const relative = await withFile('media/a%20b.jpg');
-		expect(lines(buildGedcom7String(relative))).toContain('1 FILE media/a%20b.jpg');
-		expect(lines(buildGedcom551String(relative))).toContain('1 FILE media/a b.jpg');
+	it('percent-decodes a reference the file wrote for 5.5.1, and leaves URIs alone in both', async () => {
+		const { treeId } = await seededTree();
+		const id = crypto.randomUUID();
+		await t.db.insert(mediaObjects).values({ id, treeId, xref: '@M1@' });
+		await t.db.insert(mediaItems).values({
+			id,
+			treeId,
+			objectId: id,
+			status: 'unresolved',
+			gedcomPath: 'media/a%20b.jpg',
+			r2ObjectKey: unresolvedMediaKey(id),
+			mimeType: 'image/jpeg'
+		});
+		// A relative reference is a plain path in 5.5.1, so its `%20` says a space there.
+		const kept = await getTreeExportData(t.d1, treeId);
+		expect(lines(buildGedcom7String(kept))).toContain('1 FILE media/a%20b.jpg');
+		expect(lines(buildGedcom551String(kept))).toContain('1 FILE media/a b.jpg');
 		const url = await withFile('https://x.org/a%20b.jpg?s=1');
 		expect(lines(buildGedcom7String(url))).toContain('1 FILE https://x.org/a%20b.jpg?s=1');
 		expect(lines(buildGedcom551String(url))).toContain('1 FILE https://x.org/a%20b.jpg?s=1');
+	});
+
+	// F-12ac894527: decoding after the escape left `%0d`/`%40` able to forge a line or a record.
+	it.each([
+		['media/a%0db.jpg', 'media/a b.jpg'],
+		['media/a%0ab.jpg', 'media/a b.jpg'],
+		['media/a%0d%0ab.jpg', 'media/a b.jpg'],
+		// A terminator folds to a space, a control character disappears: neither can end the line.
+		['media/a%0bb.jpg', 'media/a b.jpg'],
+		['media/a%00b.jpg', 'media/ab.jpg']
+	])('writes %s as one line: %s', async (path, expected) => {
+		const five = lines(buildGedcom551String(await withFile(path)));
+		expect(five).toContain(`1 FILE ${expected}`);
+	});
+
+	it('escapes a decoded leading @ so it cannot become a pointer', async () => {
+		const five = lines(buildGedcom551String(await withFile('%40S1%40.jpg')));
+		expect(five).toContain('1 FILE @@S1@.jpg');
 	});
 
 	it('writes the kept TRAN, MEDI phrase and a second FILE of the record', async () => {

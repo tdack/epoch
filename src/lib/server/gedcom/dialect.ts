@@ -4,7 +4,7 @@
  * file alike, because a tree imported from 5.5.1 and exported as 7.0 carries both.
  */
 
-import { escapeText } from './evidence-lines';
+import { escapeText, escapedSingleLine } from './evidence-lines';
 import { toGedcom551Date, toGedcom7Date } from './date-dialect';
 import { enumValues, rootOf, structureByUri, substructureOf } from './spec/lookup';
 
@@ -158,16 +158,22 @@ function fileTextFor7(path: string): string {
 	return percentEncodeUnsafe(text);
 }
 
-/** A `FILE` as 5.5.1 writes it: a relative reference is percent-decoded, because 5.5.1 means a plain path. */
+/**
+ * A `FILE` as 5.5.1 writes it: a relative reference is percent-decoded, because 5.5.1 means a plain
+ * path. Decoding runs before the escape, never after: the encoded text was already escaped when it
+ * became a pointer-free 7.0 `FILE`, so a `%0d`, `%40` or raw control character it decodes to would
+ * otherwise reach the file unescaped and forge a line or a record (F-12ac894527).
+ */
 function fileTextFor551(path: string): string {
 	if (fileReferenceKind(path) !== 'relative') return path;
-	return path.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+	const decoded = path.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
 		try {
 			return decodeURIComponent(run);
 		} catch {
 			return run;
 		}
 	});
+	return escapedSingleLine(decoded) ?? path;
 }
 
 /** The format word 5.5.1 uses for a media type, from the same table the other direction reads. */
