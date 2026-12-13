@@ -162,7 +162,8 @@ function fileTextFor7(path: string): string {
  * A `FILE` as 5.5.1 writes it: a relative reference is percent-decoded, because 5.5.1 means a plain
  * path. Decoding runs before the escape, never after: the encoded text was already escaped when it
  * became a pointer-free 7.0 `FILE`, so a `%0d`, `%40` or raw control character it decodes to would
- * otherwise reach the file unescaped and forge a line or a record (F-12ac894527).
+ * otherwise reach the file unescaped: a terminator would end the line, a `@` would make a record,
+ * and a control character would be one GEDCOM forbids (F-12ac894527).
  */
 function fileTextFor551(path: string): string {
 	if (fileReferenceKind(path) !== 'relative') return path;

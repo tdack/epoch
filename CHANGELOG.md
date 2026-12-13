@@ -43,8 +43,9 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   seconds under a key that holds their own id, so one member is never served another's figures.
 - **A percent-encoded media path can no longer forge a GEDCOM line or record.** A 7.0 `FILE` that is
   a relative reference is percent-decoded on the way to 5.5.1, and the decoded text is now escaped
-  before it is written, so `%0d`, `%0a`, `%40` and control characters in a path fold, strip or
-  double their `@` instead of emitting a raw terminator, a banned character or a pointer.
+  before it is written, so a terminator in a path folds to a space, a banned control character is
+  stripped and a leading `@` is doubled, instead of a raw terminator, a banned character or a pointer
+  reaching the file.
 
 ## 2026-11-30 to 2026-12-06
 
