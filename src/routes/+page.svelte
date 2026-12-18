@@ -11,6 +11,7 @@
 		FAQS,
 		FEATURE_GROUPS,
 		FEATURES_MORE,
+		INTRO,
 		PRINCIPLES,
 		REPO_CLONE_URL,
 		REPO_URL,
@@ -65,9 +66,23 @@
 <Hero />
 
 <main>
-	<section class="why" aria-labelledby="why-title">
+	<section class="intro" aria-labelledby="intro-title">
 		<div class="wrap">
 			<Descent origin="ancestors" />
+			<header class="centred">
+				<p class="label">{INTRO.label}</p>
+				<h2 id="intro-title" class="display">{INTRO.title}</h2>
+				{#each INTRO.paragraphs as paragraph (paragraph)}
+					<p class="lede"><RichText text={paragraph} /></p>
+				{/each}
+				<p><RichText text={INTRO.link} /></p>
+			</header>
+		</div>
+	</section>
+
+	<section class="why" aria-labelledby="why-title">
+		<div class="wrap">
+			<Descent />
 			<div class="split">
 				<h2 id="why-title" class="display">The history stays with the family that keeps it.</h2>
 				<dl class="ledger">
@@ -358,6 +373,27 @@
 
 	.stack > :global(.block) {
 		align-self: stretch;
+	}
+
+	/* Intro: the first thing under the hero says what Epoch is, in words, before the claims. */
+	.intro .centred {
+		margin-bottom: 0;
+	}
+
+	.intro .label {
+		color: var(--emerald-800);
+	}
+
+	.intro .lede {
+		text-align: left;
+	}
+
+	.intro .lede + .lede {
+		margin-top: -4px;
+	}
+
+	.intro p:last-child {
+		font-weight: 600;
 	}
 
 	/* Why: a ledger of terms beside the claim. */

@@ -342,6 +342,146 @@ export const MAPS_NOTE =
 export const FEATURES_MORE =
 	'Read about [reports and printing](/reports) and [places and maps](/maps). Every tree role adds to the one before it: see [who can do what](/roles). A manager can also cut a large tree down to one family line with [sub-trees](/sub-trees).';
 
+/** The home page's opening, straight after the hero: what Epoch is, before why it is that way. */
+export const INTRO = {
+	label: 'What Epoch is',
+	title: 'A contemporary take on webtrees.',
+	/** Plain paragraphs; `[text](url)` becomes a link. */
+	paragraphs: [
+		'Epoch is a family-tree application for the web, inspired by [webtrees](https://webtrees.net), the open-source genealogy software that many families already run. It keeps what webtrees does well: careful records and sources, the classic charts, living-person privacy, roles for each tree, reports, and GEDCOM in and out.',
+		'Then it rebuilds that for today. Epoch runs on your own Cloudflare account with no server to maintain, signs people in through Cloudflare Access instead of passwords, records families as they really were, and lets every change be undone. It is a separate application, not a fork, and it exchanges trees with webtrees and other software through GEDCOM.'
+	],
+	link: '[How Epoch compares with webtrees](/webtrees)'
+};
+
+/** The webtrees page: what Epoch shares with webtrees, what it changes and what it leaves out. */
+export const WEBTREES_PAGE = {
+	path: '/webtrees',
+	title: 'Epoch and webtrees',
+	description:
+		'How Epoch compares with webtrees: the capabilities it shares, what it does differently, what it leaves out on purpose and what is still to come.',
+	lede: 'What Epoch shares with webtrees, what it does differently, and what it leaves out on purpose.',
+	/** Plain paragraphs; `[text](url)` becomes a link. */
+	paragraphs: [
+		'Epoch is inspired by the capabilities of [webtrees](https://webtrees.net), not its screens or its code. It is a separate application, written for Cloudflare, and it reads and writes the same GEDCOM files, so a tree can move between the two.',
+		'webtrees has been refined over many years and does a great deal. Epoch is young, so this page also lists what it does not do yet, from [the backlog](' +
+			BACKLOG_URL +
+			').'
+	],
+	closeTitle: 'See how a tree looks in Epoch.',
+	closeAction: 'Explore the demo tree'
+};
+
+/** What a family moving from webtrees will find in Epoch too. */
+export const WEBTREES_SHARED: string[] = [
+	'Several trees in one install, each with its own members and roles',
+	'Pedigree, descendants, fan, hourglass and relationship charts',
+	'Pages for people, families, places, sources, repositories, notes and media',
+	'Living-person privacy with a maximum age, and people marked private or public',
+	'A tree that visitors can read without signing in, when a manager chooses',
+	'Printable reports, a family book and an anniversary calendar with an iCalendar download',
+	'Places on an OpenStreetMap map, and a data-quality check',
+	'Merging duplicate people, families, sources and notes',
+	'GEDCOM 5.5.1 and 7.0 import and export, and GEDZIP with the media files'
+];
+
+export interface Comparison {
+	topic: string;
+	webtrees: string;
+	epoch: string;
+}
+
+/** Where Epoch does the same job another way. Each Epoch claim is in the README or an ADR on `main`. */
+export const WEBTREES_DIFFERENCES: Comparison[] = [
+	{
+		topic: 'Hosting',
+		webtrees: 'A PHP application and its database, on a web server you keep updated.',
+		epoch:
+			'Workers, D1 and R2 on your own Cloudflare account. There is no machine to patch, and `npm run deploy` migrates and deploys a new version.'
+	},
+	{
+		topic: 'Signing in',
+		webtrees: 'Its own user accounts, with registration, passwords and email verification.',
+		epoch:
+			'Cloudflare Access signs people in with the identity provider you choose. Epoch keeps no passwords and admits only the people invited to a tree.'
+	},
+	{
+		topic: 'Families',
+		webtrees: 'Family records join partners and their children, as GEDCOM does.',
+		epoch:
+			'Each parent link is stored with its own kind, so a child can have several parental families. Step relationships are worked out, and a partnership is never assumed to be a marriage.'
+	},
+	{
+		topic: 'Mistakes',
+		webtrees: 'An edit is saved, or held for a moderator to accept.',
+		epoch:
+			'Every change is logged and can be undone, and a save that clashes with someone else’s is refused rather than overwriting it.'
+	},
+	{
+		topic: 'Views',
+		webtrees: 'Charts, lists and interactive trees in the browser.',
+		epoch:
+			'The same charts, a family view kept in the address, four [3D views](/#views), and [sub-trees](/sub-trees) for one family line at a time.'
+	},
+	{
+		topic: 'Maps',
+		webtrees: 'A choice of map providers and geocoders.',
+		epoch:
+			'Free OpenStreetMap services only, and only place text leaves your install. [Places and maps](/maps).'
+	}
+];
+
+/** What Epoch does not do by design (architecture.md's scope boundaries and ADR-001, 002, 078). */
+export const WEBTREES_LEFT_OUT: Comparison[] = [
+	{
+		topic: 'Modules, plugins and themes',
+		webtrees: 'Third-party modules and themes extend and restyle it.',
+		epoch:
+			'Epoch is one application with no plugin system, so webtrees modules do not run in it. Colours and motion are settings instead.'
+	},
+	{
+		topic: 'Accounts and passwords',
+		webtrees: 'Visitors register, verify an email and reset a password.',
+		epoch:
+			'There is nothing to register for. Cloudflare Access handles sign-in, and a tree’s members are invited.'
+	},
+	{
+		topic: 'Raw GEDCOM editing',
+		webtrees: 'An editor can change a record’s GEDCOM text directly.',
+		epoch:
+			'Every edit goes through Epoch’s relationship model, so a record cannot be left saying something the model does not allow. GEDCOM is for moving a tree in and out.'
+	},
+	{
+		topic: 'Renumbering XREFs',
+		webtrees: 'Record ids in a tree can be renumbered.',
+		epoch:
+			'Epoch’s ids are its own. A file’s XREFs are kept beside them and written back out on export.'
+	},
+	{
+		topic: 'Paid map services',
+		webtrees: 'Map providers that need an account or a key.',
+		epoch: 'OpenStreetMap only. There is no Google option, and nothing to pay for.'
+	}
+];
+
+/** Also outside Epoch's scope, though webtrees does not offer them either (architecture.md). */
+export const OUT_OF_SCOPE =
+	'Also out of scope: DNA matching, automated record hints, native mobile apps and public social networking. Epoch installs as a home-screen app instead of a native one.';
+
+/** webtrees capabilities Epoch has not built yet: backlog items on `main`, and localisation, deferred. */
+export const WEBTREES_NOT_YET: string[] = [
+	'Contributor changes held for a manager’s approval, like webtrees’ moderation (optional)',
+	'Phonetic search, and searching the text of notes and sources',
+	'Place hierarchies and a pedigree map',
+	'Compact, lifespan and timeline charts, and pedigree collapse',
+	'Media galleries and thumbnails',
+	'Exporting one branch, and exports filtered for lesser roles',
+	'Privacy options such as showing a private person’s name only, and relationship-path privacy',
+	'Ordering children by hand, and suggesting a surname for a new child',
+	'Recent changes for contributors and viewers',
+	'Languages other than English'
+];
+
 /** What a sub-tree narrows and what it leaves whole (ADR-062 on `main`). */
 export const SUBTREE_SCOPE = {
 	narrowed: [
@@ -430,7 +570,7 @@ export const FAQS: Faq[] = [
 	{
 		question: 'How is Epoch related to webtrees?',
 		answer: [
-			'Epoch is inspired by the capabilities of webtrees, not its screens or code: a separate application, written to be hosted on Cloudflare, that exchanges data with other software through GEDCOM.'
+			'Epoch is inspired by the capabilities of webtrees, not its screens or code: a separate application, written to be hosted on Cloudflare, that exchanges data with other software through GEDCOM. [How the two compare](/webtrees).'
 		]
 	},
 	{

@@ -3,9 +3,9 @@
 The public website for [Epoch](https://github.com/tdack/epoch), a private family-tree application.
 This branch (`website`) holds only the site; it shares no history with the application on `main`.
 
-The site is five prerendered SvelteKit pages (home, reports, maps, roles and sub-trees), served by a
-Cloudflare Worker at
-<https://epochgenealogy.app>. It links to the demo at <https://demo.epochgenealogy.app>.
+The site is six prerendered SvelteKit pages (home, reports, maps, roles, sub-trees and the
+comparison with webtrees), served by a Cloudflare Worker at <https://epochgenealogy.app>. It links to the demo at
+<https://demo.epochgenealogy.app>.
 
 ## Running it
 
@@ -47,9 +47,9 @@ only. Preview URLs are a Worker setting, so they work only once a production dep
 - `src/lib/site.ts`: every link, the principles, the feature groups, the FAQ and the copy of the
   pages below the home page. Most copy changes happen here.
 - `src/routes/+page.svelte`: the home page and its sections. `src/routes/reports/`,
-  `src/routes/maps/`, `src/routes/roles/` and `src/routes/sub-trees/` are the pages below it;
-  `+layout.svelte` holds the nav they share. Add a new page to `static/sitemap.xml`, to the nav in
-  `SiteNav.svelte` and to the footer links in `SiteFooter.svelte`.
+  `src/routes/maps/`, `src/routes/roles/`, `src/routes/sub-trees/` and `src/routes/webtrees/` are
+  the pages below it; `+layout.svelte` holds the nav they share. Add a new page to
+  `static/sitemap.xml`, to the nav in `SiteNav.svelte` and to the footer links in `SiteFooter.svelte`.
 - `src/lib/components/`: the hero, the family explorer, the section connectors and the copyable
   command blocks. `MarshDrawing.svelte` draws the sample family's view for the sub-trees figure and
   the reports page's poster. `EpochMark.svelte` is copied from the app; change the two together.

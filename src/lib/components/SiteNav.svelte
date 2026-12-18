@@ -14,7 +14,8 @@
 		{ href: '/reports', label: 'Reports', isPage: true },
 		{ href: '/maps', label: 'Maps' },
 		{ href: '/sub-trees', label: 'Sub-trees' },
-		{ href: '/roles', label: 'Roles' }
+		{ href: '/roles', label: 'Roles' },
+		{ href: '/webtrees', label: 'vs webtrees' }
 	];
 
 	/** `page` marks the link to the page being read; a jump link to a section never is. */
@@ -207,8 +208,8 @@ down, so the photograph still runs to the top edge. -->
 		display: flex;
 	}
 
-	/* Ten links on one line need about 1000px beside the brand; below that one would wrap. */
-	@media (max-width: 1140px) {
+	/* Eleven links on one line need about 1110px beside the brand; below that one would wrap. */
+	@media (max-width: 1240px) {
 		.links {
 			display: none;
 		}

@@ -15,12 +15,13 @@ it. The action is the demo (demo.epochgenealogy.app); the second action is the c
 Proof is the product's own drawing of a family, labelled as synthetic. No invented claims:
 no users, testimonials, prices or benchmarks.
 
-Home page order (2026-10-22, after the critique): why, the explorer, features, the 3D views, get
+Home page order (2026-10-22, after the critique; the intro added 2026-12-18): what Epoch is (a
+contemporary take on webtrees, linking to `/webtrees`), why, the explorer, features, the 3D views, get
 the code, install, FAQ, then the close. Roles and sub-trees are second-order depth, so they left
 the home page; the features section ends with a sentence linking to them and to reports and maps.
 The nav follows the home order (Explore, Features, 3D Views, Get the code, Install, FAQ) and ends
-with the pages of their own: Reports, Maps, Sub-trees, Roles. With ten links it folds into the Menu
-below 1140px. Its in-page links are `/#…`, so they work from the detail pages, which share the nav, the
+with the pages of their own: Reports, Maps, Sub-trees, Roles, vs webtrees. With eleven links it folds
+into the Menu below 1240px. Its in-page links are `/#…`, so they work from the detail pages, which share the nav, the
 close and the footer (`SiteFooter`) and open with a compact emerald header (`PageHeader`).
 
 ## Direction contract
