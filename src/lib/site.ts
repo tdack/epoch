@@ -431,7 +431,10 @@ export const WEBTREES_DIFFERENCES: Comparison[] = [
 	}
 ];
 
-/** What Epoch does not do by design (architecture.md's scope boundaries and ADR-001, 002, 078). */
+/**
+ * What Epoch does not do by design: architecture.md's scope boundaries, ADR-001, 002 and 078, and
+ * the owner's call (2026-12-18) on raw GEDCOM editing and messaging.
+ */
 export const WEBTREES_LEFT_OUT: Comparison[] = [
 	{
 		topic: 'Modules, plugins and themes',
@@ -461,6 +464,12 @@ export const WEBTREES_LEFT_OUT: Comparison[] = [
 		topic: 'Paid map services',
 		webtrees: 'Map providers that need an account or a key.',
 		epoch: 'OpenStreetMap only. There is no Google option, and nothing to pay for.'
+	},
+	{
+		topic: 'Messages and news',
+		webtrees: 'Members message each other, and home pages carry news, journal and FAQ blocks.',
+		epoch:
+			'Epoch keeps the family’s history, not its conversation. Families already talk where they talk.'
 	}
 ];
 
