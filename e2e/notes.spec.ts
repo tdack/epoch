@@ -143,7 +143,9 @@ test('a viewer never sees a private person’s notes, or a shared note only they
 		'x-dev-user-email': `${sub}@epoch.test`,
 		'x-dev-user-name': 'Vera Viewer'
 	};
-	const viewerContext = await browser.newContext({ extraHTTPHeaders: identity });
+	const viewerContext = await browser.newContext({
+		extraHTTPHeaders: { ...identity, origin: test.info().project.use.baseURL! }
+	});
 	await viewerContext.addCookies(
 		Object.entries(identity).map(([name, value]) => ({
 			name,

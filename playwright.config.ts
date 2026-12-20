@@ -24,6 +24,8 @@ export default defineConfig({
 	reporter: [['list']],
 	use: {
 		baseURL: `http://localhost:${PORT}`,
+		// The API request context sends no Origin, and the Origin check refuses a write without one.
+		extraHTTPHeaders: { origin: `http://localhost:${PORT}` },
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure'
 	},

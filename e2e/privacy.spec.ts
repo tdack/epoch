@@ -38,7 +38,9 @@ test('a viewer is shown the dead and never the living, and a manager can change 
 		'x-dev-user-email': `${sub}@epoch.test`,
 		'x-dev-user-name': 'Vera Viewer'
 	};
-	const viewerContext = await browser.newContext({ extraHTTPHeaders: identity });
+	const viewerContext = await browser.newContext({
+		extraHTTPHeaders: { ...identity, origin: test.info().project.use.baseURL! }
+	});
 	await viewerContext.addCookies(
 		Object.entries(identity).map(([name, value]) => ({
 			name,

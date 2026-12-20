@@ -110,7 +110,9 @@ test('a restricted viewer is never sent a private person by the whole tree', asy
 		'x-dev-user-email': `${sub}@epoch.test`,
 		'x-dev-user-name': 'Vera Viewer'
 	};
-	const viewerContext = await browser.newContext({ extraHTTPHeaders: identity });
+	const viewerContext = await browser.newContext({
+		extraHTTPHeaders: { ...identity, origin: test.info().project.use.baseURL! }
+	});
 	await viewerContext.addCookies(
 		Object.entries(identity).map(([name, value]) => ({
 			name,

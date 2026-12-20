@@ -18,7 +18,7 @@ async function main() {
 	} catch (err) {
 		console.error(
 			`Could not reach the dev server at ${baseUrl} (${err.message}).\n` +
-				'Start it with `npm run dev` (with ACCESS_BYPASS_DEV=true in .dev.vars) and run ' +
+				'Start it with `npm run dev` (with AUTH_BYPASS=<email> in .dev.vars) and run ' +
 				'`npm run db:migrate:local` first. Set SEED_URL if it is not on port 5173.'
 		);
 		process.exit(1);
@@ -32,7 +32,12 @@ async function main() {
 	const form = new FormData();
 	form.set('file', new Blob([await readFile(gedcomPath)]), 'The Simpsons.ged');
 	form.set('treeName', treeName);
-	const res = await fetch(`${baseUrl}/api/import`, { method: 'POST', body: form });
+	// The Origin check refuses a POST without one, as it would a cross-site form.
+	const res = await fetch(`${baseUrl}/api/import`, {
+		method: 'POST',
+		body: form,
+		headers: { origin: baseUrl }
+	});
 	const body = await res.json().catch(() => ({}));
 	if (!res.ok) {
 		console.error(`Import failed (${res.status}):`, body);

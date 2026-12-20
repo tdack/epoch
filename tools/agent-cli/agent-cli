@@ -564,7 +564,7 @@ const commands = {
 	},
 
 	dev: {
-		help: 'dev [status|seed|start]\n  status (default): which local port answers (5173-5180), whether .dev.vars sets ACCESS_BYPASS_DEV, and\n  whether the local D1 has migrations applied. seed: SEED_URL=<live port> node scripts/seed.mjs (imports\n  test/data/The Simpsons.ged). start: prints the start command; it does not background a server itself.',
+		help: 'dev [status|seed|start]\n  status (default): which local port answers (5173-5180), whether .dev.vars sets AUTH_BYPASS, and\n  whether the local D1 has migrations applied. seed: SEED_URL=<live port> node scripts/seed.mjs (imports\n  test/data/The Simpsons.ged). start: prints the start command; it does not background a server itself.',
 		async run() {
 			const sub = args[0] ?? 'status';
 			const ports = [];
@@ -580,7 +580,7 @@ const commands = {
 				}
 			}
 			const devVars = existsSync(join(ROOT, '.dev.vars')) ? read('.dev.vars') : '';
-			const hasBypass = /ACCESS_BYPASS_DEV\s*=\s*"?true/.test(devVars);
+			const hasBypass = /^AUTH_BYPASS\s*=\s*"?[^\s"]/m.test(devVars);
 			const hasLocalDb = existsSync(join(ROOT, '.wrangler/state/v3/d1'));
 			if (sub === 'seed') {
 				if (!ports.length) throw new Error('no dev server on 5173-5180; start one: npm run dev');
@@ -602,7 +602,7 @@ const commands = {
 					testData: readdirSync(join(ROOT, 'test/data'))
 				},
 				(d) =>
-					`live ${d.live.map((p) => `:${p.port}(${p.status})`).join(' ') || 'none'}\nACCESS_BYPASS_DEV ${d.hasBypass ? 'on' : 'OFF (.dev.vars)'}  local-d1 ${d.hasLocalDb ? 'present' : 'missing → npm run db:migrate:local'}\nstart: ${d.start}\nseed: ${d.seed}\ngedcom: ${d.testData.join(', ')}`
+					`live ${d.live.map((p) => `:${p.port}(${p.status})`).join(' ') || 'none'}\nAUTH_BYPASS ${d.hasBypass ? 'on' : 'OFF (.dev.vars)'}  local-d1 ${d.hasLocalDb ? 'present' : 'missing → npm run db:migrate:local'}\nstart: ${d.start}\nseed: ${d.seed}\ngedcom: ${d.testData.join(', ')}`
 			);
 		}
 	},
