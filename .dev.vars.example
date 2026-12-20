@@ -1,2 +1,3 @@
-# Copy to .dev.vars for local development. Never set this in production.
-ACCESS_BYPASS_DEV=true
+# Copy to .dev.vars for local development. Never set this in production: it is ignored outside a
+# dev build on a loopback host anyway. The email to sign in as; `x-dev-user-*` headers override it.
+AUTH_BYPASS=developer@epoch.local

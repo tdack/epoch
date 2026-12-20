@@ -7,8 +7,6 @@
 			"entry": [
 				// The deploy script passes it to wrangler, so no source file imports it.
 				"workers/entry.ts",
-				// SvelteKit 3 reads typed env vars from this file.
-				"src/env.ts",
 				"scripts/*.mjs",
 				"scripts/gedcom-spec/*.mjs",
 				// Test support is consumed by specs; its own exports are not dead.

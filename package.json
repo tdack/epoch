@@ -91,6 +91,7 @@
 		"fflate": "^0.8.3",
 		"jspdf": "4.2.1",
 		"leaflet": "2.0.0-alpha.1",
+		"sveltekit-cf-access": "github:tdack/sveltekit-cf-access#v0.1.0",
 		"svg2pdf.js": "2.8.1",
 		"three": "^0.186.0",
 		"zod": "^4.6.7"

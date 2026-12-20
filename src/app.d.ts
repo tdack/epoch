@@ -6,6 +6,7 @@ import type {
 	SendEmail,
 	Workflow
 } from '@cloudflare/workers-types';
+import type { AccessPrincipal } from 'sveltekit-cf-access';
 import type { AccessIdentity, UserIdentity } from '#lib/server/domain/identity.js';
 import type { RequestReads } from '#lib/server/domain/request-reads.js';
 import type { HostTree } from '#lib/shared/tree-host.js';
@@ -22,6 +23,8 @@ declare global {
 
 	namespace App {
 		interface Locals {
+			/** Who `sveltekit-cf-access` verified; null on an optional path with no valid token. Not yet admitted. */
+			access: AccessPrincipal | null;
 			/** Set only for someone Epoch admits (ADR-034); null for the signed out and the not admitted alike. */
 			user: UserIdentity | null;
 			/** Who Access named when Epoch did not admit them; kept only for this request, never stored. */
@@ -58,9 +61,12 @@ declare global {
 				EPOCH_APP_HOST?: string;
 				/** Comma-separated labels the zone uses for something else, such as `demo`. */
 				EPOCH_RESERVED_SUBDOMAINS?: string;
-				CF_ACCESS_TEAM_DOMAIN?: string;
-				CF_ACCESS_AUD?: string;
-				ACCESS_BYPASS_DEV?: string;
+				/** `https://<team>.cloudflareaccess.com`; without it and `ACCESS_AUD`, `/login` answers 503. */
+				ACCESS_TEAM_DOMAIN?: string;
+				/** The Access application's AUD tag. */
+				ACCESS_AUD?: string;
+				/** Local dev only: the email to sign in as; ignored outside a dev build on a loopback host. */
+				AUTH_BYPASS?: string;
 				/** Worker secrets; the site key turns the anonymous public-read challenge on (ADR-084). */
 				TURNSTILE_SITE_KEY?: string;
 				TURNSTILE_SECRET?: string;

@@ -1,20 +1,17 @@
+import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
-import { CF_ACCESS_TEAM_DOMAIN } from '$app/env/public';
-import { CF_ACCESS_AUD, ACCESS_BYPASS_DEV } from '$app/env/private';
+import { readAccessJwt } from 'sveltekit-cf-access';
+import { accessHandle } from 'sveltekit-cf-access/sveltekit';
 import { getPlatformBindings, type PlatformBindings } from '#lib/server/platform.js';
 import { countingD1, type D1Counts } from '#lib/server/db/counting-d1.js';
-import {
-	extractAccessJwt,
-	isDevBypassEnabled,
-	isLocalHostname,
-	validateAccessJwt
-} from '#lib/server/auth/access.js';
+import { accessIdentity } from '#lib/server/auth/access-identity.js';
 import { WorkersInvitationMailer } from '#lib/server/email/workers-invitation-mailer.js';
 import { isDevBuild } from '#lib/server/auth/dev-build.js';
 import { resolveUser } from '#lib/server/auth/resolve-user.js';
 import {
 	notAdmittedOutcome,
 	isPublicTreeSegment,
+	LOGIN_PATH,
 	publicReadAccess,
 	signedOutRedirect,
 	VERIFY_PATH
@@ -43,9 +40,6 @@ import {
 } from '#lib/server/db/schema-status.js';
 import { RequestReads } from '#lib/server/domain/request-reads.js';
 import { Logger } from '#lib/server/logging/logger.js';
-
-/** Who the dev bypass is without `x-dev-user-*`, and the install owner on a local database with no `install_meta` row. */
-const DEV_BYPASS_EMAIL = 'developer@epoch.local';
 
 const handleRequest: Handle = async ({ event, resolve }) => {
 	const correlationId = event.request.headers.get('x-correlation-id') || crypto.randomUUID();
@@ -126,44 +120,19 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		event.locals.hostTree = { ...tree, appOrigin: appOrigin(event.url, hostConfig) };
 	}
 
-	const token = extractAccessJwt(event.request);
-	let hasInvalidToken = false;
-	// Fail closed: the bypass needs an explicit opt-in (the flag is never inferred from NODE_ENV,
-	// since the unbundled server build keeps runtime env checks and would otherwise open production),
-	// a dev build (below), and a local hostname, because only `/login` sits behind Access: a flag
-	// left set on a deployment would open every other path.
-	// The binding fallback is kept on purpose: `npm run dev` and the Playwright run take the flag
-	// from `.dev.vars` through it, and the build-time gate below makes it inert in a build.
-	const isBypassFlagSet = isDevBypassEnabled(
-		ACCESS_BYPASS_DEV,
-		(bindings as { ACCESS_BYPASS_DEV?: string }).ACCESS_BYPASS_DEV
-	);
-
-	// Mirror the bypass flag: the build-time private env is the primary source, but the Worker
-	// binding is a fallback for a deployment that wires the audience through `wrangler`/`.dev.vars`
-	// alone. An empty result is not a skip: `validateAccessJwt` still fails closed on a non-dev token.
-	const accessAud = CF_ACCESS_AUD || (bindings as { CF_ACCESS_AUD?: string }).CF_ACCESS_AUD;
-
-	// Same fallback for the team domain: without it a deploy that supplies its config only through
-	// bindings would clear the audience check and then fail here. An empty result still fails closed,
-	// because `validateAccessJwt` refuses a token when the domain is absent.
-	const accessTeamDomain =
-		CF_ACCESS_TEAM_DOMAIN || (bindings as { CF_ACCESS_TEAM_DOMAIN?: string }).CF_ACCESS_TEAM_DOMAIN;
-	// The build-time gate is `__EPOCH_DEV_SERVER__` (`command === 'serve'`), baked `false` into every
-	// `vite build` and so immune to `NODE_ENV=development` on a build, where Vite's own DEV flag
-	// follows `NODE_ENV` and would leave the bypass compiled in. That matters because the binding
-	// fallback above is read at runtime: without a build-time gate, any deployed Worker that happens
-	// to carry the variable would honour it.
-	const allowDevBypass = isDevBuild && isBypassFlagSet && isLocalHostname(event.url.hostname);
-	if (isBypassFlagSet && !allowDevBypass) {
-		requestLogger.warn('ACCESS_BYPASS_DEV is set but ignored: not a dev build on a local host', {
-			hostname: event.url.hostname
-		});
-	}
+	// The package has already verified the token (or the dev bypass) and refused cross-origin writes;
+	// what remains here is Epoch's own question of whether that person is admitted (ADR-034).
+	const access = event.locals.access;
+	const isBypass = access?.kind === 'bypass';
+	// Optional paths read an invalid token as signed out. Someone who still carries the cookie has
+	// signed in before, so a page load sends them to `/login`, where Access can renew it unasked.
+	const token = readAccessJwt(event.request, { cookie: true });
+	const hasInvalidToken = access === null && token !== undefined;
+	if (hasInvalidToken) requestLogger.warn('Cloudflare Access token was not accepted');
 
 	// Only the bypass may stand in for setup: anywhere else, an install with no owner recorded admits
 	// members and invitees only, never whoever signs in first (ADR-034).
-	const fallbackOwnerEmail = allowDevBypass ? DEV_BYPASS_EMAIL : null;
+	const fallbackOwnerEmail = isBypass ? access.email : null;
 
 	// After the response, so telling an inviter never delays the invitee's first page.
 	const executionContext = (event.platform as { context?: ExecutionContext } | undefined)?.context;
@@ -175,71 +144,43 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		correlationId
 	};
 
-	if (token) {
-		let validated: Awaited<ReturnType<typeof validateAccessJwt>> | null = null;
+	// A header, or the same name as a cookie: a page's server-side loads call the API with
+	// `event.fetch`, which forwards cookies but not custom headers, so a second dev identity needs the
+	// cookie to be the same user on the server render as in the browser.
+	const devValue = (name: string) =>
+		event.request.headers.get(name) || event.cookies.get(name) || undefined;
+	const identity = access ? accessIdentity(access, token, devValue) : null;
+	if (identity) {
+		// A D1 hiccup here is not a bad sign-in, so it must not send the person to `/login` or answer 401.
+		let admission: Awaited<ReturnType<typeof resolveUser>>;
 		try {
-			validated = await validateAccessJwt(token, {
-				teamDomain: accessTeamDomain,
-				aud: accessAud,
-				allowDevBypass
+			admission = await resolveUser(bindings.DB, identity, {
+				fallbackId: isBypass ? 'dev-user-id' : crypto.randomUUID(),
+				fallbackOwnerEmail,
+				...inviterNotice
 			});
 		} catch (err: unknown) {
-			hasInvalidToken = true;
-			requestLogger.warn('Cloudflare Access token validation failed', {
+			requestLogger.error('User lookup failed', {
 				error: err instanceof Error ? err.message : String(err)
 			});
+			if (!event.url.pathname.startsWith('/api/')) throw err;
+			return Response.json(
+				{ error: 'The service is temporarily unavailable', code: 'USER_LOOKUP_FAILED' },
+				{ status: 503, headers: { 'x-correlation-id': correlationId } }
+			);
 		}
-		if (validated) {
-			// Kept apart from validation: a D1 hiccup here is not a bad sign-in, so it must not send
-			// the person to `/login` or answer 401.
-			let admission: Awaited<ReturnType<typeof resolveUser>>;
-			try {
-				admission = await resolveUser(bindings.DB, validated, {
-					fallbackId: validated.id || crypto.randomUUID(),
-					fallbackOwnerEmail,
-					...inviterNotice
-				});
-			} catch (err: unknown) {
-				requestLogger.error('User lookup failed', {
-					error: err instanceof Error ? err.message : String(err)
-				});
-				if (!event.url.pathname.startsWith('/api/')) throw err;
-				return Response.json(
-					{ error: 'The service is temporarily unavailable', code: 'USER_LOOKUP_FAILED' },
-					{ status: 503, headers: { 'x-correlation-id': correlationId } }
-				);
-			}
-			event.locals.user = admission.user;
-			event.locals.notAdmitted = admission.notAdmitted;
-
-			// Only on the request that created the row: the copy is a one-off, so a person who later
-			// removes their picture is not handed it back on every sign-in. After the response, so a
-			// slow or failing Google fetch never delays or breaks the page.
-			const newUser = admission.user;
-			const context = (event.platform as { context?: ExecutionContext } | undefined)?.context;
-			if (newUser?.isNewUser && newUser.pictureUrl && bindings.DB && bindings.MEDIA_BUCKET) {
-				context?.waitUntil?.(
-					new ProfileService(getDb(bindings.DB)).importForNewUser(newUser, bindings.MEDIA_BUCKET)
-				);
-			}
-		}
-	} else if (allowDevBypass) {
-		// Development / test fallback when running locally without active Access tunnel
-		// A header, or the same name as a cookie: a page's server-side loads call the API with `event.fetch`,
-		// which forwards cookies but not custom headers, so a second dev identity needs the cookie to be
-		// the same user on the server render as in the browser. Reachable only with the bypass on.
-		const devValue = (name: string) => event.request.headers.get(name) || event.cookies.get(name);
-		const devSub = devValue('x-dev-user-sub') || 'dev-local-user';
-		const devEmail = devValue('x-dev-user-email') || DEV_BYPASS_EMAIL;
-		const devName = devValue('x-dev-user-name') || 'Local Developer';
-
-		const admission = await resolveUser(
-			bindings.DB,
-			{ accessSub: devSub, email: devEmail, name: devName },
-			{ fallbackId: 'dev-user-id', fallbackOwnerEmail, ...inviterNotice }
-		);
 		event.locals.user = admission.user;
 		event.locals.notAdmitted = admission.notAdmitted;
+
+		// Only on the request that created the row: the copy is a one-off, so a person who later
+		// removes their picture is not handed it back on every sign-in. After the response, so a
+		// slow or failing Google fetch never delays or breaks the page.
+		const newUser = admission.user;
+		if (newUser?.isNewUser && newUser.pictureUrl && bindings.DB && bindings.MEDIA_BUCKET) {
+			executionContext?.waitUntil?.(
+				new ProfileService(getDb(bindings.DB)).importForNewUser(newUser, bindings.MEDIA_BUCKET)
+			);
+		}
 	}
 
 	// The one public tree (ADR-041) is read by whoever asks. Stamping the visitor here does not grant
@@ -249,7 +190,7 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	// whether a tree page is served. The lookup is one indexed read, made only for an anonymous
 	// request on a tree page and never cached, so making the tree private takes effect on the next
 	// request. The bypass is excluded so a local developer stays themself.
-	const publicRead = allowDevBypass
+	const publicRead = isBypass
 		? null
 		: publicReadAccess({
 				pathname: event.url.pathname,
@@ -386,7 +327,28 @@ function notFound(correlationId: string): Response {
 	});
 }
 
-// Wraps every answer, including the redirects above: the first response a visitor gets (the sign-in
-// redirect) is where HSTS has to land.
-export const handle: Handle = async (input) =>
-	applySecurityHeaders(await handleRequest(input), input.event.url);
+/**
+ * Shape B of `sveltekit-cf-access` (ADR-086): only `/login` must carry an Access token; every other
+ * path reads the `CF_Authorization` cookie when present and is otherwise anonymous. The package also
+ * refuses every cross-origin POST, PUT, PATCH and DELETE, on every path, before Epoch sees it.
+ * `isDevBuild`, not Kit's `dev`, gates the bypass: it is baked `false` into every `vite build`.
+ */
+const verifyAccess = accessHandle<RequestEvent>({
+	env: () => getPlatformBindings(),
+	bypassAllowed: isDevBuild,
+	cookie: true,
+	required: (url) => url.pathname === LOGIN_PATH
+});
+
+// Wraps every answer, including the package's refusals and the redirects above: the first response
+// a visitor gets (the sign-in redirect) is where HSTS has to land.
+// Chained by hand rather than with `sequence()`: neither hook passes resolve options, and
+// `sequence()` needs Kit's request store, which the hook's unit tests do not run inside.
+export const handle: Handle = async ({ event, resolve }) =>
+	applySecurityHeaders(
+		await verifyAccess({
+			event,
+			resolve: (verified) => handleRequest({ event: verified, resolve })
+		}),
+		event.url
+	);

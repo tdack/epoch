@@ -28,7 +28,7 @@ import {
 } from '../../shared/privacy';
 import { z } from 'zod';
 import { COMMAND_LOCATION_SOURCES, OSM_TYPES } from '../../shared/places';
-import { isLocalHostname } from '../auth/access';
+import { isLoopbackHost } from 'sveltekit-cf-access';
 import { MAX_GROUP_FACT_PEOPLE } from '../../shared/fact-types';
 import { LAYOUT_MODE_VALUES } from '../../shared/view-mode';
 import {
@@ -913,7 +913,7 @@ const mapUrlSchema = (label: string) =>
 			try {
 				const url = new URL(value);
 				return (
-					url.protocol === 'https:' || (url.protocol === 'http:' && isLocalHostname(url.hostname))
+					url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname))
 				);
 			} catch {
 				return false;
