@@ -46,7 +46,7 @@ For a larger tree with sources, places and media links, import
 ### Signing in locally
 
 In a deployment, sign-in comes from Cloudflare Access. Locally, `.dev.vars` sets
-`ACCESS_BYPASS_DEV=true`, so requests act as a local developer (`developer@epoch.local`) who stands
+`AUTH_BYPASS=developer@epoch.local`, so requests act as that local developer, who stands
 in for the install owner. To act as someone else, send the `x-dev-user-sub`, `x-dev-user-email` and
 `x-dev-user-name` headers; that person must be invited to a tree first, as in a real install.
 

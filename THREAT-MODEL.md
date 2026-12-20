@@ -93,12 +93,13 @@ until an owner has read it.
   - I1 Every path except the splash, `/login`, `/verify` and opted-in public-tree reads requires
     an admitted user; signed-out GET/HEAD pages redirect, API keeps 401. Enforced:
     `src/lib/server/auth/public-routes.ts` `signedOutRedirect`.
-  - I2 A presented Access JWT must verify (RS256 against fetched JWKS, issuer, audience, exp,
-    typ) or the request is treated as signed out; an unset AUD fails closed. Enforced:
-    `src/lib/server/auth/access.ts` `validateAccessJwt`.
-  - I3 The dev bypass requires all of `ACCESS_BYPASS_DEV==='true'`, a dev build and a local
-    hostname; a production token never takes it. Enforced: `src/hooks.server.ts`
-    `allowDevBypass`, `src/lib/server/auth/access.ts` `isLocalHostname`.
+  - I2 A presented Access JWT must verify (RS256 against fetched JWKS, issuer, audience, exp)
+    or the request is treated as signed out (401 on `/login`); unset Access vars fail closed. Any
+    POST, PUT, PATCH or DELETE without a same-origin `Origin` is refused. Enforced:
+    `sveltekit-cf-access` `accessHandle`, wired in `src/hooks.server.ts` `verifyAccess`.
+  - I3 The dev bypass requires a non-empty `AUTH_BYPASS`, a dev build (`__EPOCH_DEV_SERVER__`) and
+    a loopback hostname. Enforced: `sveltekit-cf-access` `authorizeRequest`, `src/hooks.server.ts`
+    `bypassAllowed: isDevBuild`.
   - I4 An anonymous public-tree read is rate-limited per address and, with a site key set,
     requires a valid Turnstile pass cookie; a missing secret refuses everyone. Enforced:
     `src/hooks.server.ts` (public-read block), `src/lib/server/auth/public-pass.ts`

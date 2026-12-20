@@ -152,10 +152,12 @@ with 5.5.1 as a compatibility profile ([ADR-010](./adr/ADR-010.md), [ADR-036](./
 
 ## Authorization and privacy
 
-Cloudflare Access supplies the identity; the Worker validates the JWT and upserts the user by stable
-`sub` ([ADR-001](./adr/ADR-001.md)). The Access audience check fails closed, and local development uses an explicit,
-non-production identity adapter (`ACCESS_BYPASS_DEV`). One Access application protects `/login`;
-the Worker gates everything else ([ADR-026](./adr/ADR-026.md)).
+Cloudflare Access supplies the identity; `sveltekit-cf-access` verifies the JWT in the Worker and
+refuses every cross-origin POST, PUT, PATCH and DELETE ([ADR-086](./adr/ADR-086.md)), then Epoch
+admits the user by stable `sub` ([ADR-001](./adr/ADR-001.md)). Missing `ACCESS_TEAM_DOMAIN` or
+`ACCESS_AUD` fails closed, and local development uses an explicit, non-production identity
+(`AUTH_BYPASS`). One Access application protects `/login`; the Worker gates everything else
+([ADR-026](./adr/ADR-026.md)).
 
 Tree roles `owner` > `manager` > `editor` > `contributor` > `viewer` gate actions through
 `isActionAllowed`. Every endpoint denies by default.

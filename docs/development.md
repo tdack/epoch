@@ -123,18 +123,16 @@ invitation, which is taken up on that same request. Anyone else is sent to
 `/welcome?reason=not-invited`; API calls from them get a 403. Until the setup tool writes
 `install_meta`, an install has no owner and admits only members and invitees.
 
-The dev bypass (`ACCESS_BYPASS_DEV=true`) is never inferred from `NODE_ENV`, and it is compiled
+The dev bypass (`AUTH_BYPASS=<email>` in `.dev.vars`) is never inferred from `NODE_ENV`, and it is compiled
 out of every build: the gate is the compile-time constant `__EPOCH_DEV_SERVER__`, which `vite.config.ts`
 defines as `command === 'serve'` — true when the config is resolved for `vite dev` and Vitest, false
 for `vite build`. Vite takes `command` from the command run, not from `NODE_ENV`, so building with
 `NODE_ENV=development` does not open the bypass. The bypass therefore works under `npm run dev` only,
-not under `npm run preview` (which serves the build) or a built Worker. The flag itself is read from
-both the build-time env and the Worker binding; the binding fallback is deliberate, because
-`npm run dev` and the Playwright `test:e2e` run take the flag from `.dev.vars` through it, and it is
-inert in a build because the compile-time gate is false there. Without the flag every request
-without a valid Access token is rejected with 401. While the local database has no `install_meta`
-row, the default developer (`dev-local-user`) stands in for the install owner, so a fresh database
-works without setup. Add an `install_meta` row to try the not-invited page locally.
+not under `npm run preview` (which serves the build) or a built Worker, and only on a loopback host
+(`sveltekit-cf-access` checks both, ADR-086). Without it, `/login` answers 401 (503 when the Access
+vars are unset) and every other path is signed out. While the local database has no `install_meta`
+row, the bypass email stands in for the install owner, so a fresh database works without setup.
+Writes need an `Origin` equal to the dev server's: a browser sends one, a script must add it. Add an `install_meta` row to try the not-invited page locally.
 
 ### Using the Google picture as the avatar (manual Zero Trust step)
 

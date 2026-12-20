@@ -5,6 +5,22 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-12-14 to 2026-12-20
+
+### Security
+
+- **Cross-site writes are refused, and Access verification comes from a shared package.** Epoch's
+  hand-rolled Access JWT verifier is replaced by `sveltekit-cf-access`, which also refuses every
+  POST, PUT, PATCH and DELETE whose `Origin` is not Epoch's own, so a cross-site request carrying
+  the Access cookie can no longer write. Who is admitted, invitations, roles and removal are
+  unchanged (ADR-086).
+
+### Changed
+
+- **The Access vars are renamed.** `CF_ACCESS_TEAM_DOMAIN` is now `ACCESS_TEAM_DOMAIN`,
+  `CF_ACCESS_AUD` is `ACCESS_AUD`, and the local `ACCESS_BYPASS_DEV=true` is
+  `AUTH_BYPASS=<email>`. Set the new names on a deployed Worker before deploying this change.
+
 ## 2026-12-07 to 2026-12-13
 
 ### Security
