@@ -70,7 +70,7 @@ describe('the template', () => {
 describe('an existing wrangler.deploy.jsonc', () => {
 	it('supplies defaults', () => {
 		const text =
-			'// c\n{"name":"shop","workers_dev":false,"routes":[{"pattern":"shop.example.com","custom_domain":true}],"vars":{"CF_ACCESS_TEAM_DOMAIN":"t.cloudflareaccess.com","EPOCH_INSTALL_ID":"i"},"d1_databases":[{"database_id":"d1"}]}';
+			'// c\n{"name":"shop","workers_dev":false,"routes":[{"pattern":"shop.example.com","custom_domain":true}],"vars":{"ACCESS_TEAM_DOMAIN":"t.cloudflareaccess.com","EPOCH_INSTALL_ID":"i"},"d1_databases":[{"database_id":"d1"}]}';
 		expect(parseDeployDefaults(text)).toEqual({
 			workerName: 'shop',
 			hostname: 'shop.example.com',

@@ -64,7 +64,7 @@ interface ObservedAccessApp {
 	domain: string;
 	aud: string;
 	policyNames: string[];
-	/** The deployed Worker's `CF_ACCESS_AUD`, when it could be read. */
+	/** The deployed Worker's `ACCESS_AUD`, when it could be read. */
 	deployedAud: string | null;
 }
 
@@ -165,8 +165,8 @@ function fingerprintLines(key: ResourceKey, observed: Observed): string[] {
 				`domain ${app.domain}, AUD ${app.aud}`,
 				`policies: ${app.policyNames.length > 0 ? app.policyNames.join(', ') : 'none'}`,
 				app.deployedAud === null
-					? 'deployed CF_ACCESS_AUD: not readable'
-					: `deployed CF_ACCESS_AUD ${app.deployedAud === app.aud ? 'matches' : 'DIFFERS'}`
+					? 'deployed ACCESS_AUD: not readable'
+					: `deployed ACCESS_AUD ${app.deployedAud === app.aud ? 'matches' : 'DIFFERS'}`
 			];
 		}
 		case 'accessPolicy': {

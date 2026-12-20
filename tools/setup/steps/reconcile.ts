@@ -142,7 +142,7 @@ export async function observe(
 	let deployedAud: string | null = null;
 	if (app && worker) {
 		try {
-			deployedAud = await ctx.cf.readWorkerVar(names.worker, 'CF_ACCESS_AUD');
+			deployedAud = await ctx.cf.readWorkerVar(names.worker, 'ACCESS_AUD');
 		} catch {
 			deployedAud = null;
 		}
@@ -334,7 +334,7 @@ export function applyAdoptions(
 			aud: observed.accessApp.aud
 		};
 	}
-	// An adopted install's CF_ACCESS_AUD is already a secret; a var of the same name may be refused (SPIKE).
+	// An adopted install keeps its AUD as a secret; a var of the same name may be refused (SPIKE).
 	if (isOrphaned || (result.reports.worker.state === RESOURCE_STATES.unmarked && !isWorkerReplaced))
 		next.isAudSecret = true;
 	return next;

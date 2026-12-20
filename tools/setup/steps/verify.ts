@@ -152,17 +152,17 @@ export async function verify(
 	const aud = manifest.access.app?.aud;
 	if (manifest.isAudSecret) {
 		add(
-			'Deployed CF_ACCESS_AUD matches',
+			'Deployed ACCESS_AUD matches',
 			CHECK_STATUSES.skip,
 			'kept as a secret, which cannot be read back',
 			''
 		);
 	} else {
 		const deployed = await ctx.cf
-			.readWorkerVar(resourceNames(manifest.workerName).worker, 'CF_ACCESS_AUD')
+			.readWorkerVar(resourceNames(manifest.workerName).worker, 'ACCESS_AUD')
 			.catch(() => null);
 		add(
-			'Deployed CF_ACCESS_AUD matches',
+			'Deployed ACCESS_AUD matches',
 			deployed !== null && deployed === aud ? CHECK_STATUSES.pass : CHECK_STATUSES.fail,
 			deployed === null
 				? 'not readable'

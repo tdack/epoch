@@ -69,9 +69,9 @@ describe('generateDeployConfig', () => {
 	it('adds the route, the vars and the install id, with the AUD as a var', () => {
 		expect(config.routes).toEqual([{ pattern: 'family.example.com', custom_domain: true }]);
 		expect(config.vars).toMatchObject({
-			CF_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
+			ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
 			EPOCH_INSTALL_ID: values.installId,
-			CF_ACCESS_AUD: 'aud-123'
+			ACCESS_AUD: 'aud-123'
 		});
 	});
 
@@ -80,7 +80,16 @@ describe('generateDeployConfig', () => {
 			string,
 			any
 		>;
-		expect(adopted.vars.CF_ACCESS_AUD).toBeUndefined();
+		expect(adopted.vars.ACCESS_AUD).toBeUndefined();
+	});
+
+	it('drops the Access var names from before the package rename', () => {
+		const old = structuredClone(tracked) as Record<string, any>;
+		old.vars = { ...old.vars, CF_ACCESS_TEAM_DOMAIN: 'old.example', CF_ACCESS_AUD: 'old-aud' };
+		const renamed = generateDeployConfig(old, values) as Record<string, any>;
+		expect(renamed.vars).not.toHaveProperty('CF_ACCESS_TEAM_DOMAIN');
+		expect(renamed.vars).not.toHaveProperty('CF_ACCESS_AUD');
+		expect(renamed.vars.ACCESS_TEAM_DOMAIN).toBe('team.cloudflareaccess.com');
 	});
 
 	it('leaves send_email out unless the sender domain is verified', () => {

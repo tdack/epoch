@@ -22,11 +22,11 @@ const values: DeployValues = {
 	hosting: 'workers-dev',
 	hostname: 'epoch-genealogy.example.workers.dev',
 	isWorkersDevKept: false,
-	teamDomain: live.vars.CF_ACCESS_TEAM_DOMAIN,
+	teamDomain: live.vars.ACCESS_TEAM_DOMAIN,
 	installId: live.vars.EPOCH_INSTALL_ID,
 	emailSender: live.send_email?.[0]?.allowed_sender_addresses?.[0] ?? null,
 	r2Jurisdiction: null,
-	accessAud: live.vars.CF_ACCESS_AUD ?? null,
+	accessAud: live.vars.ACCESS_AUD ?? null,
 	treeHostZone: null,
 	reservedSubdomains: [],
 	appHost: null

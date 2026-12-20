@@ -167,11 +167,17 @@ export function generateDeployConfig(tracked: Json, values: DeployValues): Json 
 		if (values.isWorkersDevKept) delete config.preview_urls;
 		else config.preview_urls = false;
 	}
+	// The names before `sveltekit-cf-access` (ADR-086) are dropped, so a rewritten config carries one of each.
+	const {
+		CF_ACCESS_TEAM_DOMAIN: _team,
+		CF_ACCESS_AUD: _aud,
+		...keptVars
+	} = isJson(config.vars) ? config.vars : {};
 	config.vars = {
-		...(isJson(config.vars) ? config.vars : {}),
-		CF_ACCESS_TEAM_DOMAIN: values.teamDomain,
+		...keptVars,
+		ACCESS_TEAM_DOMAIN: values.teamDomain,
 		EPOCH_INSTALL_ID: values.installId,
-		...(values.accessAud ? { CF_ACCESS_AUD: values.accessAud } : {}),
+		...(values.accessAud ? { ACCESS_AUD: values.accessAud } : {}),
 		// The mailer reads its sender from here, so no install's address is in the source.
 		...(values.emailSender ? { EPOCH_EMAIL_SENDER: values.emailSender } : {}),
 		...treeHostVars(values)
