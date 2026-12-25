@@ -129,3 +129,42 @@ test('the fan and hourglass charts draw the same family, link between styles and
 	await page.getByRole('link', { name: 'Fan', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Fan chart of Minnie Fanley' })).toBeVisible();
 });
+
+test('the lifespans chart puts each generation on one axis, in words as well as bars', async ({
+	api,
+	page
+}) => {
+	const gran = await api.addPerson('Granny', 'Spanley', { birthDate: 'ABT 1850' });
+	const dad = await api.addPerson('Dadly', 'Spanley', { birthDate: '1880', deathDate: '1950' });
+	const me = await api.addPerson('Minnie', 'Spanley', { birthDate: '1910', deathDate: '1990' });
+	await api.child(gran, dad);
+	await api.child(dad, me);
+
+	await open(page, `/trees/${api.treeId}/people/${encodeURIComponent(me.id)}`);
+	await page.getByRole('link', { name: 'Lifespans', exact: true }).click();
+	await expect(
+		page.getByRole('heading', { name: "Lifespans of Minnie Spanley's ancestors" })
+	).toBeVisible();
+	const rows = page.getByTestId('lifespan');
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(1)).toContainText('Dadly Spanley');
+	await expect(rows.nth(1)).toContainText('born 1880, died 1950');
+	// Only a life with both ends dated has a certain part; Granny's fades out instead.
+	await expect(rows.nth(1).locator('.known')).toHaveCount(1);
+	await expect(rows.nth(2).locator('.known')).toHaveCount(0);
+	await expect(rows.nth(2).locator('.open-end')).toHaveCount(1);
+	await page.screenshot({ path: `${SHOTS}/lifespans.png` });
+
+	await page.getByRole('link', { name: 'Granny Spanley' }).click();
+	await expect(rows).toHaveCount(1);
+	await page
+		.getByRole('navigation', { name: 'Direction' })
+		.getByRole('link', { name: 'Descendants' })
+		.click();
+	await expect(rows).toHaveCount(3);
+	await page.getByRole('link', { name: 'Fewer generations' }).click();
+	await expect(page).toHaveURL(/generations=3&direction=descendants/);
+	await page.getByRole('link', { name: 'Fewer generations' }).click();
+	await expect(rows).toHaveCount(2);
+	await expect(page.getByTestId('more')).toContainText('Further descendants');
+});

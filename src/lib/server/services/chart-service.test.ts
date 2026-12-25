@@ -162,6 +162,40 @@ describe('the descendants', () => {
 	});
 });
 
+describe('the lifespans', () => {
+	const names = (dto: { generations: Array<Array<{ name: string }>> }) =>
+		dto.generations.map((people) => people.map((p) => p.name));
+
+	it('gives an owner each generation in birth order, with the bounds of each date', async () => {
+		const dto = await charts().lifespans(treeId, idOf(4), 'ancestors', 3, actors.owner.context);
+		expect(names(dto)).toEqual([['Me Oldman'], ['Dad Oldman'], ['Gran Oldman', 'Secretia Oldman']]);
+		expect(dto.generations[1]![0]!.birth).toEqual({
+			type: 'BIRT',
+			text: '1860',
+			from: '1860-01-01',
+			to: '1860-12-31'
+		});
+	});
+	it('leaves a private person out for a viewer, and never hints that they are there', async () => {
+		const read = (n: number, direction: 'ancestors' | 'descendants', depth: number) =>
+			charts().lifespans(treeId, idOf(n), direction, depth, actors.viewer.context);
+		const up = await read(4, 'ancestors', 3);
+		expect(names(up)).toEqual([['Me Oldman'], ['Dad Oldman'], ['Gran Oldman']]);
+		expect(JSON.stringify(up)).not.toContain('Secretia');
+		// Kidone's only parent is private: an owner is told there is more above, a viewer is not.
+		expect(await read(8, 'ancestors', 1)).toMatchObject({ hasMore: false });
+		expect(
+			await charts().lifespans(treeId, idOf(8), 'ancestors', 1, actors.owner.context)
+		).toMatchObject({ hasMore: true });
+		await expect(read(7, 'descendants', 3)).rejects.toBeInstanceOf(NotFoundError);
+	});
+	it('refuses a silly depth', async () => {
+		await expect(
+			charts().lifespans(treeId, idOf(4), 'ancestors', 9, actors.owner.context)
+		).rejects.toBeInstanceOf(ValidationError);
+	});
+});
+
 describe('with the tree set to show private people as placeholders', () => {
 	beforeAll(async () => {
 		await new PrivacyService(t.db, {

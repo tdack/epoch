@@ -8,15 +8,18 @@
 import type { DbClient } from '../db';
 import { NotFoundError } from '../domain/errors';
 import type { AuthenticatedContext } from '../domain/identity';
-import { buildDescendants, buildPedigree } from '../domain/descent-charts';
+import { buildDescendants, buildLifespans, buildPedigree } from '../domain/descent-charts';
 import { requireVisibleSubject } from '../domain/privacy-mask';
 import { GraphWindowRepository } from '../repositories/graph-window-repository';
 import { TreeRepository } from '../repositories/tree-repository';
 import { UserRepository } from '../repositories/user-repository';
 import {
 	MAX_DESCENDANT_GENERATIONS,
+	MAX_LIFESPAN_GENERATIONS,
 	MAX_PEDIGREE_GENERATIONS,
 	type DescendantsDto,
+	type LifespanDirection,
+	type LifespansDto,
 	type PedigreeDto
 } from '../../shared/charts';
 import { ValidationError } from '../domain/errors';
@@ -109,5 +112,42 @@ export class ChartService {
 			generations,
 			hasMoreBelow: built.hasMoreBelow || window.hasMoreBelow || window.isCapped
 		};
+	}
+	/** Everyone above or below a person on one time axis (ADR-086). */
+	async lifespans(
+		treeId: string,
+		personId: string,
+		direction: LifespanDirection,
+		generations: number,
+		context: AuthenticatedContext
+	): Promise<LifespansDto> {
+		clamp(generations, MAX_LIFESPAN_GENERATIONS);
+		const scope = await requireTreeScope(
+			this.users,
+			this.trees,
+			treeId,
+			context,
+			'tree:view',
+			this.now()
+		);
+		const isUpward = direction === 'ancestors';
+		const window = await loadKinWindow(this.repo, {
+			treeId,
+			startIds: [personId],
+			// One generation more than is drawn, so "more exists" is answered from the masked rows and
+			// never says that someone the viewer may not see is there.
+			ancestorGenerations: isUpward ? generations : null,
+			descendantGenerations: isUpward ? null : generations,
+			partnersOf: 'none',
+			cutoff: scope.isRestricted ? scope.cutoff : undefined
+		});
+		const built = buildLifespans(
+			requireVisibleSubject(window, personId, scope),
+			personId,
+			direction,
+			generations
+		);
+		if (!built) throw new NotFoundError('Person', personId);
+		return { ...built, isCut: built.isCut || window.isCapped };
 	}
 }

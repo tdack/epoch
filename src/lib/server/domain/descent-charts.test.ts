@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutDescendants, layoutPedigree, CARD } from '../../charts/chart-layout';
-import { buildDescendants, buildPedigree } from './descent-charts';
+import { buildDescendants, buildLifespans, buildPedigree } from './descent-charts';
 import { treeRows } from '../testing/rows';
 
 // Heap order of a 3-generation pedigree: me, father, mother, paternal grandfather and grandmother, maternal ...
@@ -103,6 +103,62 @@ describe('the descendants', () => {
 	});
 	it('is absent for an unknown person', () => {
 		expect(buildDescendants(context, 'nobody', 3)).toBeNull();
+	});
+});
+
+describe('the lifespans', () => {
+	const ids = (dto: ReturnType<typeof buildLifespans>) =>
+		dto!.generations.map((people) => people.map((p) => p.id));
+
+	it('lists every recorded parent by generation, and says when more lie beyond', () => {
+		const up = buildLifespans(context, 'me', 'ancestors', 3)!;
+		expect(ids(up).map((g) => g.sort())).toEqual([
+			['me'],
+			['adopter', 'dad', 'mum'],
+			['gma', 'gpa']
+		]);
+		expect(up).toMatchObject({ hasMore: false, isCut: false });
+		expect(buildLifespans(context, 'me', 'ancestors', 2)!.hasMore).toBe(true);
+		expect(ids(buildLifespans(context, 'dad', 'descendants', 3))[2]).toEqual(['kid']);
+		expect(buildLifespans(context, 'nobody', 'ancestors', 3)).toBeNull();
+	});
+	it('lists someone reached by two lines once, and ends on a cycle', () => {
+		const folded = treeRows({
+			people: ['c', 'a', 'b', 'shared'].map((id) => ({ id })),
+			links: [
+				{ parentId: 'a', childId: 'c' },
+				{ parentId: 'b', childId: 'c' },
+				{ parentId: 'shared', childId: 'a' },
+				{ parentId: 'shared', childId: 'b' },
+				{ parentId: 'c', childId: 'shared' }
+			]
+		} as never);
+		const dto = buildLifespans({ rows: folded, placeholderIds: new Set() }, 'c', 'ancestors', 8);
+		expect(ids(dto)[2]).toEqual(['shared']);
+		expect(dto).toMatchObject({ hasMore: false });
+	});
+	it('stops at the size limit and says so', () => {
+		const cut = buildLifespans(context, 'me', 'ancestors', 3, 3)!;
+		expect(cut.generations.flat()).toHaveLength(3);
+		expect(cut.isCut).toBe(true);
+	});
+	it('takes a baptism or burial when there is no dated birth or death, and nothing from a placeholder', () => {
+		const dated = treeRows({
+			people: [{ id: 'p' }],
+			events: [
+				{ id: 'b', entityId: 'p', type: 'BIRT', dateRaw: '(unknown)' },
+				{ id: 'c', entityId: 'p', type: 'CHR', dateRaw: 'ABT 1850' },
+				{ id: 'd', entityId: 'p', type: 'BURI', dateRaw: 'BEF 1900' }
+			]
+		} as never);
+		const read = (placeholderIds: string[]) =>
+			buildLifespans({ rows: dated, placeholderIds: new Set(placeholderIds) }, 'p', 'ancestors', 1)!
+				.generations[0]![0];
+		expect(read([])).toMatchObject({
+			birth: { type: 'CHR', text: 'ABT 1850' },
+			death: { type: 'BURI', from: null }
+		});
+		expect(read(['p'])).toMatchObject({ name: 'Private', birth: null, death: null });
 	});
 });
 

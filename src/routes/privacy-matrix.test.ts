@@ -335,6 +335,7 @@ const LOADS = [
 	'./trees/[id]/people/[personId]/descendants/+page.server.ts',
 	'./trees/[id]/people/[personId]/fan/+page.server.ts',
 	'./trees/[id]/people/[personId]/hourglass/+page.server.ts',
+	'./trees/[id]/people/[personId]/lifespans/+page.server.ts',
 	'./trees/[id]/people/[personId]/pedigree/+page.server.ts',
 	'./trees/[id]/privacy/+page.server.ts',
 	'./trees/[id]/profile/+page.server.ts',
