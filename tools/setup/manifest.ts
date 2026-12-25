@@ -112,7 +112,7 @@ export interface Manifest {
 	tags: TagAvailability;
 	/** Resources this install has tagged, by the canonical id the tags API keys on. */
 	taggedResources: TagTarget[];
-	/** An adopted install keeps `ACCESS_AUD` (before ADR-086, `CF_ACCESS_AUD`) as a secret; a new one carries it as a var. */
+	/** An adopted install keeps `ACCESS_AUD` (before ADR-087, `CF_ACCESS_AUD`) as a secret; a new one carries it as a var. */
 	isAudSecret: boolean;
 	/** Null until `./setup subdomains` runs, and on every install that serves no tree subdomains. */
 	subdomains: SubdomainSettings | null;

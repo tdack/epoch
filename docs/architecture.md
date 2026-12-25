@@ -153,7 +153,7 @@ with 5.5.1 as a compatibility profile ([ADR-010](./adr/ADR-010.md), [ADR-036](./
 ## Authorization and privacy
 
 Cloudflare Access supplies the identity; `sveltekit-cf-access` verifies the JWT in the Worker and
-refuses every cross-origin POST, PUT, PATCH and DELETE ([ADR-086](./adr/ADR-086.md)), then Epoch
+refuses every cross-origin POST, PUT, PATCH and DELETE ([ADR-087](./adr/ADR-087.md)), then Epoch
 admits the user by stable `sub` ([ADR-001](./adr/ADR-001.md)). Missing `ACCESS_TEAM_DOMAIN` or
 `ACCESS_AUD` fails closed, and local development uses an explicit, non-production identity
 (`AUTH_BYPASS`). One Access application protects `/login`; the Worker gates everything else
@@ -203,8 +203,8 @@ people, surname, union and place lists, search, the person finder and the header
 the members (`inSubtree` is ANDed with `tree_id` and the visibility predicate, so totals and paging
 stay in scope). Sources, files, tasks, writes, undo and GEDCOM export stay tree-wide ([ADR-062](./adr/ADR-062.md)).
 The tree page is a focus-centred hourglass: there is always a focus person, and the client fetches a
-bounded subgraph rather than the whole tree ([ADR-011](./adr/ADR-011.md)). Pedigree, descendant, fan, hourglass and
-relationship views read the same kin loader ([ADR-017](./adr/ADR-017.md), [ADR-020](./adr/ADR-020.md)). Optional WebGL views (Rings, Ball,
+bounded subgraph rather than the whole tree ([ADR-011](./adr/ADR-011.md)). Pedigree, descendant, fan, hourglass, lifespans
+and relationship views read the same kin loader ([ADR-017](./adr/ADR-017.md), [ADR-020](./adr/ADR-020.md), [ADR-086](./adr/ADR-086.md)). Optional WebGL views (Rings, Ball,
 Ribbons, Orrery) share one selection and highlight model ([ADR-032](./adr/ADR-032.md), [ADR-033](./adr/ADR-033.md), [ADR-035](./adr/ADR-035.md)); flat is the
 default. The flat view shows a minimap once the tree no longer fits the canvas, and draws the whole
 tree too, with unconnected families side by side ([ADR-046](./adr/ADR-046.md)). One person view

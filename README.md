@@ -35,7 +35,7 @@ data. Epoch is inspired by webtrees' capabilities, not its screens.
   calendar time), **Ribbons** (lines of descent braiding at each partnership) and **Orrery**
   (partners as paired stars). Each can show the whole tree and trace several lines at once.
 - **Charts** centred on any person: pedigree, descendants, fan and hourglass, each with a text
-  outline.
+  outline, and lifespans on one time axis.
 - **Relationship finder** showing every route between two people.
 - **Ranked search** over names, record ids, places and years, saying why each person matched.
 - **Lists** of people, partnerships and surnames, paged on the server, plus recents and favourites.

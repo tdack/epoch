@@ -35,7 +35,7 @@ capabilities, not its screens or implementation.
 - Signed-out visitors land on `/welcome` and sign in through a Cloudflare Access application that
   covers only `/login`.
 - Work centres on a tree: record pages for people, unions and places, a relationship-first editor,
-  search, recents and favourites, charts (pedigree, descendants, relationship, fan and hourglass),
+  search, recents and favourites, charts (pedigree, descendants, relationship, fan, hourglass and lifespans),
   the 3D Rings, Ball, Ribbons and Orrery views, sources and citations, notes, tasks, media and a
   Files manager, places and maps, printable reports, a data-quality report, an audit log, members
   and invitations.

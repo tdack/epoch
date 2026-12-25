@@ -80,6 +80,7 @@ const EXPECTED: Record<string, Expected> = {
 	'./trees/[id]/people/[personId]/descendants/+page.server.ts': TREE,
 	'./trees/[id]/people/[personId]/fan/+page.server.ts': TREE,
 	'./trees/[id]/people/[personId]/hourglass/+page.server.ts': TREE,
+	'./trees/[id]/people/[personId]/lifespans/+page.server.ts': TREE,
 	'./trees/[id]/people/[personId]/pedigree/+page.server.ts': TREE,
 	'./trees/[id]/relationship/+page.server.ts': TREE,
 	'./trees/[id]/search/+page.server.ts': TREE,

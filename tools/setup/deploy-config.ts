@@ -114,7 +114,7 @@ export function parseDeployDefaults(text: string | null): DeployDefaults {
 				: null,
 		isWorkersDevKept: customHost ? config.workers_dev === true : null,
 		d1Id: str(d1?.database_id),
-		// shortcut: reads the pre-rename name too (ADR-086), drop the fallback once no install carries it.
+		// shortcut: reads the pre-rename name too (ADR-087), drop the fallback once no install carries it.
 		teamDomain: str(vars.ACCESS_TEAM_DOMAIN ?? vars.CF_ACCESS_TEAM_DOMAIN),
 		installId: str(vars.EPOCH_INSTALL_ID),
 		emailSender: firstSender(config.send_email),

@@ -221,8 +221,12 @@ Last reviewed: 2026-12-06.
 ### Charts, reports and views
 
 - **Compact chart.** The remaining item of the fan, hourglass and compact set. (ADR-020)
-- **Timeline and lifespan view.** The person page's Life section (ADR-058) is a per-person timeline
-  of their own and their partnerships' events; a tree-wide or comparative view is still open.
+- **Comparative timeline.** The Lifespans chart (ADR-086) puts a person's ancestors or descendants on
+  one time axis; all the events of a few chosen people side by side, and lifespans for a whole tree
+  or sub-tree, are still open.
+- **The pedigree and descendants charts say "further ancestors exist" from unmasked rows,** so a
+  restricted viewer can be told that someone hidden is there. The Lifespans chart loads one more
+  generation and answers from masked rows; the others could do the same. (ADR-015, ADR-086)
 - **Other relatives' events in the person page's Life timeline.** Children's births are shown
   (from the summary's `birthSort`); a parent's, sibling's or partner's death and grandchildren's
   births, as webtrees offers, are not. (ADR-058)

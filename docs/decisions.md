@@ -89,5 +89,6 @@ Each decision lives in `docs/adr/ADR-NNN.md`; a new ADR takes the next number an
 | 83 | DB tests run inside workerd with Cloudflare's Vitest plugin | [ADR-083.md](adr/ADR-083.md) | Implemented |
 | 84 | Anonymous public-tree reads need a Turnstile pass | [ADR-084.md](adr/ADR-084.md) | Implemented |
 | 85 | One round trip to admit a member, no admission cache, and tree scope read once per request | [ADR-085.md](adr/ADR-085.md) | Implemented |
-| 86 | Access verification and the Origin check come from `sveltekit-cf-access` | [ADR-086.md](adr/ADR-086.md) | Implemented |
+| 86 | A lifespans chart draws only what the dates prove as certain | [ADR-086.md](adr/ADR-086.md) | Implemented |
+| 87 | Access verification and the Origin check come from `sveltekit-cf-access` | [ADR-087.md](adr/ADR-087.md) | Implemented |
 

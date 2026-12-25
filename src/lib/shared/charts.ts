@@ -57,12 +57,55 @@ export interface DescendantsDto {
 	hasMoreBelow: boolean;
 }
 
+/** What dates an end of a life: a baptism stands in for a birth, a burial or cremation for a death. */
+export type LifespanFact = 'BIRT' | 'CHR' | 'BAPM' | 'DEAT' | 'BURI' | 'CREM';
+
+export interface LifespanDate {
+	type: LifespanFact;
+	/** The date as written. */
+	text: string;
+	/** Inclusive `YYYY-MM-DD` bounds; null where the text sets none (`BEF 1900` has no `from`). */
+	from: string | null;
+	to: string | null;
+}
+
+export interface LifespanPerson {
+	id: string;
+	name: string;
+	/** A placeholder for someone the viewer may not see: no name, no dates, nothing to open. */
+	isPrivate: boolean;
+	/** Null when no birth or baptism has a date. */
+	birth: LifespanDate | null;
+	/** Null when no death, burial or cremation has a date. */
+	death: LifespanDate | null;
+}
+
+export const LIFESPAN_DIRECTIONS = ['ancestors', 'descendants'] as const;
+export type LifespanDirection = (typeof LIFESPAN_DIRECTIONS)[number];
+
+/** Generations the lifespans chart draws, and the most people: each is a row of the page. */
+export const MAX_LIFESPAN_GENERATIONS = 8;
+export const MAX_LIFESPAN_PEOPLE = 500;
+
+export interface LifespansDto {
+	/**
+	 * The person's own generation first, then each further one, in birth order. Someone reached by
+	 * two lines is listed once, in the nearest generation.
+	 */
+	generations: LifespanPerson[][];
+	/** True when the tree goes on past the last generation drawn. */
+	hasMore: boolean;
+	/** True when a size limit cut the chart, so someone in these generations may be missing. */
+	isCut: boolean;
+}
+
 /** The ways a person's family can be drawn, in the order the style links list them. */
 export const CHART_STYLES = [
 	{ id: 'pedigree', label: 'Ancestors', path: 'pedigree' },
 	{ id: 'fan', label: 'Fan', path: 'fan' },
 	{ id: 'descendants', label: 'Descendants', path: 'descendants' },
-	{ id: 'hourglass', label: 'Hourglass', path: 'hourglass' }
+	{ id: 'hourglass', label: 'Hourglass', path: 'hourglass' },
+	{ id: 'lifespans', label: 'Lifespans', path: 'lifespans' }
 ] as const;
 export type ChartStyle = (typeof CHART_STYLES)[number]['id'];
 

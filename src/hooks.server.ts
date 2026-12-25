@@ -328,7 +328,7 @@ function notFound(correlationId: string): Response {
 }
 
 /**
- * Shape B of `sveltekit-cf-access` (ADR-086): only `/login` must carry an Access token; every other
+ * Shape B of `sveltekit-cf-access` (ADR-087): only `/login` must carry an Access token; every other
  * path reads the `CF_Authorization` cookie when present and is otherwise anonymous. The package also
  * refuses every cross-origin POST, PUT, PATCH and DELETE, on every path, before Epoch sees it.
  * `isDevBuild`, not Kit's `dev`, gates the bypass: it is baked `false` into every `vite build`.

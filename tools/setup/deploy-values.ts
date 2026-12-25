@@ -167,7 +167,7 @@ export function generateDeployConfig(tracked: Json, values: DeployValues): Json 
 		if (values.isWorkersDevKept) delete config.preview_urls;
 		else config.preview_urls = false;
 	}
-	// The names before `sveltekit-cf-access` (ADR-086) are dropped, so a rewritten config carries one of each.
+	// The names before `sveltekit-cf-access` (ADR-087) are dropped, so a rewritten config carries one of each.
 	const {
 		CF_ACCESS_TEAM_DOMAIN: _team,
 		CF_ACCESS_AUD: _aud,

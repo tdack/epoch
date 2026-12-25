@@ -5,7 +5,7 @@ import type { ImportQueueMessage } from './services/gedcom-service.js';
 import type { GedcomExportPayload } from './workflows/export-workflow.js';
 import type { PlaceMatchPayload } from './workflows/place-match-workflow.js';
 
-/** `AccessEnv` is the Access vars `sveltekit-cf-access` reads (ADR-086). */
+/** `AccessEnv` is the Access vars `sveltekit-cf-access` reads (ADR-087). */
 export interface PlatformBindings extends AccessEnv {
 	DB: D1Database;
 	MEDIA_BUCKET: R2Bucket;

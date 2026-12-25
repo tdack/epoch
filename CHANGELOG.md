@@ -5,7 +5,13 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
-## 2026-12-14 to 2026-12-20
+## 2026-12-21 to 2026-12-27
+
+### Added
+
+- **A Lifespans chart puts a person's ancestors or descendants on one time axis.** It is a fifth chart
+  style beside Fan and Hourglass. A bar is solid only where the dates prove the person was alive, pale
+  across an inexact date, and fades where no date is recorded (ADR-086).
 
 ### Security
 
@@ -13,7 +19,7 @@ it summarises themes rather than listing every commit. Decisions and their reaso
   hand-rolled Access JWT verifier is replaced by `sveltekit-cf-access`, which also refuses every
   POST, PUT, PATCH and DELETE whose `Origin` is not Epoch's own, so a cross-site request carrying
   the Access cookie can no longer write. Who is admitted, invitations, roles and removal are
-  unchanged (ADR-086).
+  unchanged (ADR-087).
 
 ### Changed
 

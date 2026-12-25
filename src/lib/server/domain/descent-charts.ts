@@ -10,8 +10,19 @@
 
 import type { EventRow, TreeRows } from './change-log';
 import { birthSortOfEvents } from './birth-sort';
+import { eventDateValue } from './date-columns';
 import { sortByBirth } from '../../shared/birth-order';
-import type { ChartPerson, DescendantNode, PedigreeDto } from '../../shared/charts';
+import {
+	MAX_LIFESPAN_PEOPLE,
+	type ChartPerson,
+	type DescendantNode,
+	type LifespanDate,
+	type LifespanDirection,
+	type LifespanFact,
+	type LifespanPerson,
+	type LifespansDto,
+	type PedigreeDto
+} from '../../shared/charts';
 import type { ParentChildType } from '../../shared/relationship-model';
 import { PRIVATE_PLACEHOLDER_NAME } from './privacy-mask';
 
@@ -199,4 +210,70 @@ export function buildDescendants(
 		return { person: index.person(id)!, partners, children };
 	}
 	return { root: node(personId, 0, new Set()), hasMoreBelow };
+}
+
+/** The first fact with a date that can be placed, trying each group of types in turn; else the first with any text. */
+function lifespanDate(
+	events: readonly EventRow[],
+	groups: ReadonlyArray<readonly LifespanFact[]>
+): LifespanDate | null {
+	const dated = groups.flatMap((types) =>
+		events.flatMap((e): LifespanDate[] => {
+			const type = types.find((t) => t === e.type);
+			if (!type || !e.dateRaw?.trim()) return [];
+			const { sortStart, sortEnd } = eventDateValue(e);
+			return [{ type, text: e.dateRaw, from: sortStart, to: sortEnd }];
+		})
+	);
+	return dated.find((d) => d.from !== null || d.to !== null) ?? dated[0] ?? null;
+}
+
+/**
+ * The ancestors or descendants of `personId` by generation, each person once, with the bounds of
+ * their birth and death. Unlike the pedigree it has no slots, so every recorded parent is here.
+ */
+export function buildLifespans(
+	context: ChartContext,
+	personId: string,
+	direction: LifespanDirection,
+	generations: number,
+	maxPeople: number = MAX_LIFESPAN_PEOPLE
+): LifespansDto | null {
+	const index = new ChartIndex(context);
+	if (!index.person(personId)) return null;
+	const eventsBy = new Map<string, EventRow[]>();
+	for (const e of context.rows.events)
+		if (e.entityType === 'INDIVIDUAL')
+			(eventsBy.get(e.entityId) ?? eventsBy.set(e.entityId, []).get(e.entityId)!).push(e);
+	const lifespan = (id: string): LifespanPerson => {
+		const { name, isPrivate } = index.person(id)!;
+		const own = isPrivate ? [] : (eventsBy.get(id) ?? []);
+		return {
+			id,
+			name,
+			isPrivate,
+			birth: lifespanDate(own, [['BIRT'], ['CHR', 'BAPM']]),
+			death: lifespanDate(own, [['DEAT'], ['BURI', 'CREM']])
+		};
+	};
+	const nextOf = (id: string) =>
+		direction === 'ancestors'
+			? index.orderedParents(id)
+			: (index.childrenOf.get(id) ?? []).map((c) => c.childId);
+
+	const seen = new Set([personId]);
+	const drawn: LifespanPerson[][] = [];
+	let frontier = [personId];
+	while (frontier.length > 0 && drawn.length < generations) {
+		drawn.push(index.inBirthOrder(frontier).map(lifespan));
+		const next = [...new Set(frontier.flatMap(nextOf))].filter((id) => !seen.has(id));
+		if (drawn.length < generations && seen.size + next.length > maxPeople) {
+			const kept = next.slice(0, maxPeople - seen.size);
+			if (kept.length > 0) drawn.push(index.inBirthOrder(kept).map(lifespan));
+			return { generations: drawn, hasMore: false, isCut: true };
+		}
+		for (const id of next) seen.add(id);
+		frontier = next;
+	}
+	return { generations: drawn, hasMore: frontier.length > 0, isCut: false };
 }

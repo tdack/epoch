@@ -129,7 +129,7 @@ defines as `command === 'serve'` — true when the config is resolved for `vite 
 for `vite build`. Vite takes `command` from the command run, not from `NODE_ENV`, so building with
 `NODE_ENV=development` does not open the bypass. The bypass therefore works under `npm run dev` only,
 not under `npm run preview` (which serves the build) or a built Worker, and only on a loopback host
-(`sveltekit-cf-access` checks both, ADR-086). Without it, `/login` answers 401 (503 when the Access
+(`sveltekit-cf-access` checks both, ADR-087). Without it, `/login` answers 401 (503 when the Access
 vars are unset) and every other path is signed out. While the local database has no `install_meta`
 row, the bypass email stands in for the install owner, so a fresh database works without setup.
 Writes need an `Origin` equal to the dev server's: a browser sends one, a script must add it. Add an `install_meta` row to try the not-invited page locally.

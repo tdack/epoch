@@ -319,6 +319,7 @@ describe('relativeTarget', () => {
 			'/trees/t/people/cat/fan',
 			'/trees/t/people/cat/descendants',
 			'/trees/t/people/cat/hourglass',
+			'/trees/t/people/cat/lifespans',
 			'/trees/t/relationship?from=cat',
 			'/trees/t/reports?focus=cat'
 		]);
