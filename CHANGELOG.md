@@ -5,6 +5,14 @@ significant changes by week, newest first. It was written retrospectively from t
 it summarises themes rather than listing every commit. Decisions and their reasons are in
 [docs/decisions.md](docs/decisions.md); open work is in [docs/backlog.md](docs/backlog.md).
 
+## 2026-12-21 to 2026-12-27
+
+### Added
+
+- **A Lifespans chart puts a person's ancestors or descendants on one time axis.** It is a fifth chart
+  style beside Fan and Hourglass. A bar is solid only where the dates prove the person was alive, pale
+  across an inexact date, and fades where no date is recorded (ADR-086).
+
 ## 2026-12-07 to 2026-12-13
 
 ### Security

@@ -201,8 +201,8 @@ people, surname, union and place lists, search, the person finder and the header
 the members (`inSubtree` is ANDed with `tree_id` and the visibility predicate, so totals and paging
 stay in scope). Sources, files, tasks, writes, undo and GEDCOM export stay tree-wide ([ADR-062](./adr/ADR-062.md)).
 The tree page is a focus-centred hourglass: there is always a focus person, and the client fetches a
-bounded subgraph rather than the whole tree ([ADR-011](./adr/ADR-011.md)). Pedigree, descendant, fan, hourglass and
-relationship views read the same kin loader ([ADR-017](./adr/ADR-017.md), [ADR-020](./adr/ADR-020.md)). Optional WebGL views (Rings, Ball,
+bounded subgraph rather than the whole tree ([ADR-011](./adr/ADR-011.md)). Pedigree, descendant, fan, hourglass, lifespans
+and relationship views read the same kin loader ([ADR-017](./adr/ADR-017.md), [ADR-020](./adr/ADR-020.md), [ADR-086](./adr/ADR-086.md)). Optional WebGL views (Rings, Ball,
 Ribbons, Orrery) share one selection and highlight model ([ADR-032](./adr/ADR-032.md), [ADR-033](./adr/ADR-033.md), [ADR-035](./adr/ADR-035.md)); flat is the
 default. The flat view shows a minimap once the tree no longer fits the canvas, and draws the whole
 tree too, with unconnected families side by side ([ADR-046](./adr/ADR-046.md)). One person view
