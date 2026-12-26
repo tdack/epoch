@@ -144,4 +144,15 @@ describe('Access hook with Epoch membership', () => {
 		expect((await request('/login', { headers: wrongAud })).response.status).toBe(401);
 		expect((await request('/login', { headers })).response.status).not.toBe(401);
 	});
+
+	it('refuses a signed token that has no expiry', async () => {
+		const noExpiry = {
+			'cf-access-jwt-assertion': await signToken(keys, {
+				sub: 'x',
+				email: 'x@epoch.test',
+				expiresAt: null
+			})
+		};
+		expect((await request('/login', { headers: noExpiry })).response.status).toBe(401);
+	});
 });
